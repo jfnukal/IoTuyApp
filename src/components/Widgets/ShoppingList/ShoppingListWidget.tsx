@@ -2,7 +2,8 @@
 import React, { useState } from 'react';
 import { useShoppingList } from '../../../contexts/ShoppingListContext';
 import './ShoppingList.css';
-import { PriceBadge } from './PriceBadge';
+import { Cenovka } from './LetakBadge';
+import { FotoLetaku } from './FotoLetaku';
 import { ShoppingRecommendation } from './ShoppingRecommendation';
 
 const ShoppingListWidget: React.FC = () => {
@@ -89,6 +90,7 @@ const ShoppingListWidget: React.FC = () => {
           <span>Nákupní seznam</span>
         </div>
         <div className="shopping-widget-actions">
+          <FotoLetaku className="shopping-action-btn foto" />
           <button
             className="shopping-action-btn add"
             onClick={() => setIsAdding(!isAdding)}
@@ -148,7 +150,7 @@ const ShoppingListWidget: React.FC = () => {
 
       {/* Doporučení obchodu */}
       {activeCount >= 2 && (
-        <ShoppingRecommendation items={items.map(i => ({ text: i.text, completed: i.completed }))} />
+        <ShoppingRecommendation items={items.map(i => ({ text: i.text, completed: i.completed, letak: i.letak }))} />
       )}
 
       {/* Seznam položek */}
@@ -191,7 +193,7 @@ const ShoppingListWidget: React.FC = () => {
                 {/* Zobrazíme cenu jen u aktivních položek */}
                 {!item.completed && (
                   <div onClick={(e) => e.stopPropagation()}>
-                    <PriceBadge itemName={item.text} />
+                    <Cenovka item={item} />
                   </div>
                 )}
                 {/* --- NOVÝ KÓD KONEC --- */}

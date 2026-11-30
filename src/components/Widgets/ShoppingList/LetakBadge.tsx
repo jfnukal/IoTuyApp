@@ -1,0 +1,149 @@
+// src/components/Widgets/ShoppingList/LetakBadge.tsx
+//
+// Cenovka položky vyfocené z letáku: cena z letáku a vedle ní „↓ KL 11,90 Kč",
+// když je totéž jinde levněji. Ťuknutí ukáže podrobnosti a jde tam změnit obchod.
+// Po konci platnosti letáku se položka chová jako ručně napsaná (`PriceBadge`).
+import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
+import { firestoreService } from '../../../services/firestoreService';
+import { cenaCesky } from '../../../api/priceMatching';
+import { jeProslyLetak, platnostTextem, type LetakInfo } from '../../../api/letakMatching';
+import { useDnes } from '../../../hooks/useDnes';
+import type { ShoppingItem } from '../../../types';
+import { PriceBadge } from './PriceBadge';
+import { LetakPorovnani } from './LetakPorovnani';
+import { usePorovnani } from './usePorovnani';
+import { VyberObchodu } from './VyberObchodu';
+import './ShoppingListModal.css';
+import './LetakFoto.css';
+
+const ZKRATKY: Record<string, { zkratka: string; barva: string; text?: string }> = {
+  Kaufland: { zkratka: 'KL', barva: '#e31e24' },
+  Lidl: { zkratka: 'LI', barva: '#0050aa' },
+  Albert: { zkratka: 'AL', barva: '#ed1c24' },
+  Penny: { zkratka: 'PE', barva: '#cd1719' },
+  Billa: { zkratka: 'BI', barva: '#ffed00', text: '#000' },
+};
+
+const Kolecko: React.FC<{ obchod: string | null }> = ({ obchod }) => {
+  const z = obchod
+    ? ZKRATKY[obchod] ?? { zkratka: obchod.substring(0, 2).toUpperCase(), barva: '#666' }
+    : { zkratka: '?', barva: '#666' };
+  return (
+    <span className="letak-kolecko" style={{ backgroundColor: z.barva, color: z.text ?? '#fff' }}>
+      {z.zkratka}
+    </span>
+  );
+};
+
+const LetakBadge: React.FC<{ item: ShoppingItem; letak: LetakInfo }> = ({ item, letak }) => {
+  const dnes = useDnes();
+  const vysledek = usePorovnani(letak);
+  const [otevreno, setOtevreno] = useState(false);
+  const [uklada, setUklada] = useState(false);
+
+  const levnejsi = vysledek.stav === 'hotovo' ? vysledek.porovnani.levnejsi[0] : undefined;
+  const zacne = letak.od !== null && letak.od > dnes;
+  const odKdy = zacne ? platnostTextem(letak.od, null) : null;
+  const platnost = platnostTextem(letak.od, letak.do);
+
+  const zmenObchod = async (obchod: string) => {
+    if (obchod === letak.obchod || uklada) return;
+    setUklada(true);
+    try {
+      await firestoreService.updateShoppingItem(item.id, { letak: { ...letak, obchod } });
+    } catch {
+      alert('Změnu obchodu se nepodařilo uložit. Zkus to znovu.');
+    } finally {
+      setUklada(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className={`letak-badge ${zacne ? 'letak-badge-budouci' : ''}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOtevreno(true);
+        }}
+        title="Z fotky letáku — ťukni pro podrobnosti"
+      >
+        <Kolecko obchod={letak.obchod} />
+        <span className={levnejsi ? 'letak-badge-vlastni' : undefined}>
+          {letak.cena !== null ? cenaCesky(letak.cena) : '📷'}
+        </span>
+        {odKdy && <span className="letak-badge-od">⏳{levnejsi ? '' : ` ${odKdy}`}</span>}
+        {levnejsi && (
+          <span className="letak-badge-levneji">
+            ↓ <Kolecko obchod={levnejsi.store} /> {levnejsi.price}
+          </span>
+        )}
+      </button>
+
+      {otevreno &&
+        createPortal(
+          <div
+            className="price-modal-overlay"
+            style={{ zIndex: 999999 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setOtevreno(false);
+            }}
+          >
+            <div
+              className="price-modal-content letak-okno"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Cena z letáku"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                className="price-modal-close"
+                onClick={() => setOtevreno(false)}
+                aria-label="Zavřít"
+              >
+                ✕
+              </button>
+              <div className="price-modal-header">
+                <span className="price-modal-icon">📷</span>
+                <h3>Z letáku</h3>
+              </div>
+              <div className="letak-detail-nazev">{letak.nazev}</div>
+              <div className="letak-detail-cena">
+                {letak.obchod && <span className="price-modal-store">{letak.obchod}</span>}
+                {letak.cena !== null && (
+                  <span className="price-modal-price">{cenaCesky(letak.cena)}</span>
+                )}
+                {letak.puvodniCena !== null && (
+                  <s className="letak-puvodni">{cenaCesky(letak.puvodniCena)}</s>
+                )}
+              </div>
+              <div className="letak-detail-udaje">
+                {[letak.baleni, platnost && `platí ${platnost}`, letak.podminka]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </div>
+              <LetakPorovnani letak={letak} vysledek={vysledek} />
+              <div className="letak-nadpis-obchod">
+                {uklada ? 'Ukládám…' : 'Odkud je leták? (ťuknutím změníš)'}
+              </div>
+              <VyberObchodu hodnota={letak.obchod} onZmena={zmenObchod} />
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
+
+/** Cenovka položky — z fotky letáku, dokud platí, jinak běžná. */
+export const Cenovka: React.FC<{ item: ShoppingItem }> = ({ item }) => {
+  const dnes = useDnes();
+  return item.letak && !jeProslyLetak(item.letak, dnes) ? (
+    <LetakBadge item={item} letak={item.letak} />
+  ) : (
+    <PriceBadge itemName={item.text} />
+  );
+};

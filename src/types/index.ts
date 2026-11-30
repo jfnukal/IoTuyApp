@@ -1,4 +1,6 @@
 //src/types/index.ts
+import type { LetakInfo } from '../api/letakMatching';
+
 export interface User {
   uid: string;
   email: string;
@@ -616,6 +618,8 @@ export interface ShoppingItem {
   completedBy?: string | null;
   completedByName?: string | null;
   completedAt?: number | null;
+  /** Vyfoceno z papírového letáku — odkud a za kolik (viz api/letakMatching.ts) */
+  letak?: LetakInfo;
 }
 
 export interface ShoppingList {

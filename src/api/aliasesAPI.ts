@@ -82,6 +82,18 @@ export const findCanonical = async (searchTerm: string): Promise<string[]> => {
   return canonicals;
 };
 
+/**
+ * Naučené názvy jen pro CELOU položku, ne pro její jednotlivá slova. Fotka
+ * z letáku podle nich tvrdí „tohle je tentýž výrobek", a to alias jednoho slova
+ * („jogurt") o jogurtu Müller Mix neříká.
+ */
+export const findCanonicalCelku = async (nazev: string): Promise<string[]> => {
+  const cela = normalizeText(nazev);
+  return (await loadAliases())
+    .filter((a) => normalizeText(a.alias) === cela)
+    .map((a) => a.canonical);
+};
+
 // Smaže aliasy, jejichž levá strana je stop-slovo (předložka apod.) — čistí odpad
 export const cleanupBadAliases = async (): Promise<number> => {
   const aliases = await loadAliases();

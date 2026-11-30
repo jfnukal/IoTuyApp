@@ -2,7 +2,8 @@
 import React, { useState } from 'react';
 import { useShoppingList } from '../../../contexts/ShoppingListContext';
 import './ShoppingList.css';
-import { PriceBadge } from './PriceBadge';
+import { Cenovka } from './LetakBadge';
+import { FotoLetaku } from './FotoLetaku';
 
 interface ShoppingListCompactProps {
   onOpenFull?: () => void;
@@ -69,13 +70,16 @@ if (loading) {
             </span>
           )}
         </div>
-        <button
-          className="shopping-add-btn"
-          onClick={() => setIsAdding(!isAdding)}
-          title="Přidat položku"
-        >
-          {isAdding ? '✕' : '＋'}
-        </button>
+        <div className="shopping-compact-akce">
+          <FotoLetaku className="shopping-add-btn" />
+          <button
+            className="shopping-add-btn"
+            onClick={() => setIsAdding(!isAdding)}
+            title="Přidat položku"
+          >
+            {isAdding ? '✕' : '＋'}
+          </button>
+        </div>
       </div>
 
       {/* Rychlé přidání */}
@@ -122,7 +126,7 @@ if (loading) {
   </span>
                 <span className="item-text">{item.text}</span>
                 {/* --- NOVÝ KÓD ZAČÁTEK --- */}
-                {!item.completed && <PriceBadge itemName={item.text} />}
+                {!item.completed && <Cenovka item={item} />}
                 {/* --- NOVÝ KÓD KONEC --- */}
                 <span className="item-author">{item.addedByEmoji}</span>
                 <button

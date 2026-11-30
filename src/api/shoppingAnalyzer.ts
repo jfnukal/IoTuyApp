@@ -25,7 +25,12 @@ export interface ShoppingAnalysis {
 
 // Analyzuje nákupní seznam a doporučí nejlepší obchod
 export const analyzeShoppingList = async (
-  items: Array<{ name: string; completed: boolean }>
+  items: Array<{
+    name: string;
+    completed: boolean;
+    /** Vlastní nabídky místo hledání podle názvu (položka z fotky letáku). */
+    nabidky?: () => Promise<PriceResult[]>;
+  }>
 ): Promise<ShoppingAnalysis> => {
   // Filtrujeme jen nekoupené položky
   const activeItems = items.filter((item) => !item.completed);
@@ -45,7 +50,7 @@ export const analyzeShoppingList = async (
   for (const item of activeItems) {
     /* Jiný výrobek (prověrka 14-6) se do doporučení NEPOČÍTÁ — aspik není
        vejce, a obchod by se doporučoval podle zboží, které rodina nechce. */
-    const deals = (await findAllDeals(item.name)).filter((d) => !d.jinyVyrobek);
+    const deals = (await (item.nabidky ? item.nabidky() : findAllDeals(item.name))).filter((d) => !d.jinyVyrobek);
     if (deals.length > 0) {
       itemDeals.set(item.name, deals);
     } else {

@@ -2,6 +2,8 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { firestoreService } from '../services/firestoreService';
 import { useAuth } from './AuthContext';
+import { normalizeText } from '../api/productDictionary';
+import type { LetakInfo } from '../api/letakMatching';
 import type { ShoppingItem, FamilyMember } from '../types';
 
 interface ShoppingListContextType {
@@ -9,6 +11,9 @@ interface ShoppingListContextType {
   loading: boolean;
   error: string | null;
   addItem: (text: string) => Promise<void>;
+  /** Položka vyfocená z letáku. Když už na seznamu je, jen se k ní připíše
+   *  leták. Chybu VYHODÍ — okno s fotkou nesmí říct „přidáno", když není. */
+  pridejZLetaku: (text: string, letak: LetakInfo) => Promise<'pridano' | 'doplneno'>;
   toggleItem: (itemId: string) => Promise<void>;
   deleteItem: (itemId: string) => Promise<void>;
   clearCompleted: () => Promise<void>;
@@ -76,6 +81,28 @@ export const ShoppingListProvider: React.FC<ShoppingListProviderProps> = ({
       setError('Nepodařilo se přidat položku');
     }
   }, [currentMember]);
+
+  const pridejZLetaku = useCallback(async (
+    text: string,
+    letak: LetakInfo
+  ): Promise<'pridano' | 'doplneno'> => {
+    const nazev = text.trim();
+    const uzJe = items.find(
+      (i) => !i.completed && normalizeText(i.text) === normalizeText(nazev)
+    );
+    if (uzJe) {
+      await firestoreService.updateShoppingItem(uzJe.id, { letak });
+      return 'doplneno';
+    }
+    await firestoreService.addShoppingItem({
+      text: nazev,
+      addedBy: currentMember?.id || 'unknown',
+      addedByEmoji: currentMember?.emoji || '👤',
+      addedByName: currentMember?.name || 'Někdo',
+      letak,
+    });
+    return 'pridano';
+  }, [items, currentMember]);
 
 // Přepnutí stavu (dokončeno/nedokončeno)
 const toggleItem = useCallback(async (itemId: string) => {
@@ -147,6 +174,7 @@ const toggleItem = useCallback(async (itemId: string) => {
     loading,
     error,
     addItem,
+    pridejZLetaku,
     toggleItem,
     deleteItem,
     clearCompleted,

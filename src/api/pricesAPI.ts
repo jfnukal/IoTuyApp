@@ -13,7 +13,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { dnesniDatum } from '../hooks/useDnes';
-import { findCanonical, learnAlias as naucAlias } from './aliasesAPI';
+import { findCanonical, findCanonicalCelku, learnAlias as naucAlias } from './aliasesAPI';
 import {
   hledejVNabidkach,
   nabidniDruhy,
@@ -21,6 +21,13 @@ import {
   type PriceDeal,
   type PriceResult,
 } from './priceMatching';
+
+import {
+  letakJakoNabidka,
+  porovnejLetak,
+  type LetakInfo,
+  type Porovnani,
+} from './letakMatching';
 
 export type { PriceResult, Druh } from './priceMatching';
 
@@ -278,6 +285,35 @@ export const findDruhy = async (productName: string): Promise<Druh[]> => {
     console.error('[PricesAPI] Chyba při hledání druhů:', error);
     return [];
   }
+};
+
+/**
+ * Všechny nabídky z letáků (fotka z letáku podle nich pozná obchod).
+ * Při výpadku vyhodí `CenyNedostupneError`, stejně jako `findAllDeals`.
+ */
+export const nactiNabidky = async (): Promise<PriceDeal[]> => {
+  try {
+    return await loadDeals();
+  } catch (error) {
+    if (error instanceof CenyNedostupneError) throw error;
+    throw new CenyNedostupneError(error);
+  }
+};
+
+/** Je výrobek vyfocený z letáku někde v akci levněji? (viz `letakMatching.ts`) */
+export const porovnejSLetaky = async (letak: LetakInfo): Promise<Porovnani> => {
+  const [nabidky, naucene] = await Promise.all([
+    nactiNabidky(),
+    findCanonicalCelku(letak.nazev),
+  ]);
+  return porovnejLetak(letak, nabidky, naucene, dnesniDatum());
+};
+
+/** Vyfocená nabídka + tentýž výrobek jinde, pro doporučení obchodu. */
+export const nabidkyKLetaku = async (letak: LetakInfo): Promise<PriceResult[]> => {
+  const { levnejsi, ostatni } = await porovnejSLetaky(letak);
+  const zFotky = letakJakoNabidka(letak, dnesniDatum());
+  return [...(zFotky ? [zFotky] : []), ...levnejsi, ...ostatni];
 };
 
 // Vymaže cache (užitečné po manuálním refreshi)

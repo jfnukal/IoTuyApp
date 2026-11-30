@@ -4,10 +4,12 @@ import {
   analyzeShoppingList,
   type ShoppingAnalysis,
 } from '../../../api/shoppingAnalyzer';
+import { nabidkyKLetaku } from '../../../api/pricesAPI';
+import { jeProslyLetak, type LetakInfo } from '../../../api/letakMatching';
 import { useDnes } from '../../../hooks/useDnes';
 
 interface ShoppingRecommendationProps {
-  items: Array<{ text: string; completed: boolean }>;
+  items: Array<{ text: string; completed: boolean; letak?: LetakInfo }>;
 }
 
 // Barvy obchodů
@@ -46,10 +48,17 @@ export const ShoppingRecommendation: React.FC<ShoppingRecommendationProps> = ({
     const analyze = async () => {
       setLoading(true);
       // Mapujeme text → name pro analyzeShoppingList
-      const mappedItems = items.map((item) => ({
-        name: item.text,
-        completed: item.completed,
-      }));
+      const mappedItems = items.map((item) => {
+        const letak = item.letak;
+        return {
+          name: item.text,
+          completed: item.completed,
+          // Z fotky letáku: počítá se letáková cena a jen TENTÝŽ výrobek jinde
+          ...(letak && !jeProslyLetak(letak, den)
+            ? { nabidky: () => nabidkyKLetaku(letak) }
+            : {}),
+        };
+      });
       /* Když ceny nejdou načíst, doporučení se prostě neukáže — bez
          tohohle by tu zůstalo navždy „🔍 Analyzuji nabídky…" (převzato
          z Family-Dashboard; `findAllDeals` teď při výpadku vyhazuje chybu). */

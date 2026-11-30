@@ -1,0 +1,421 @@
+/* Fotka z letáku — tlačítko, okno a cenovka. Okno stojí na .price-modal-*
+   z ShoppingListModal.css (bílé, tmavý text). */
+
+.shopping-compact-akce {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .shopping-widget-header .shopping-action-btn.foto {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: #1976d2;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+    font-size: 1.5rem;
+  }
+}
+
+/* ── cenovka ── */
+.letak-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  margin-left: 8px;
+  padding: 2px 6px 2px 2px;
+  border: none;
+  border-radius: 12px;
+  background: #ffeb3b;
+  color: #333;
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+  cursor: pointer;
+}
+
+.letak-badge-budouci {
+  background: #e0e0e0;
+}
+
+.letak-badge-od {
+  font-weight: 500;
+  font-size: 0.62rem;
+}
+
+.letak-badge-levneji {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px 1px 4px;
+  border-radius: 10px;
+  background: #2e7d32;
+  color: #fff;
+}
+
+/* Na telefonu by dvě ceny vytlačily název položky — zůstane ta levnější,
+   vlastní cena z letáku je po ťuknutí. */
+@media (max-width: 768px) {
+  .letak-badge-vlastni {
+    display: none;
+  }
+}
+
+.letak-kolecko {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-weight: 700;
+  font-size: 0.55rem;
+}
+
+/* ── okno ── */
+.letak-okno {
+  color: #333;
+}
+
+.letak-cte {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.letak-cte img {
+  max-width: 100%;
+  max-height: 40vh;
+  border-radius: 12px;
+}
+
+.letak-cte-text {
+  padding: 8px;
+  font-weight: 600;
+  animation: letak-pulz 1.4s ease-in-out infinite;
+}
+
+@keyframes letak-pulz {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .letak-cte-text {
+    animation: none;
+  }
+}
+
+.letak-souhrn {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.letak-souhrn img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+
+.letak-tip {
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.letak-platnost {
+  margin-top: 4px;
+  font-size: 0.85rem;
+  color: #b34700;
+  font-weight: 500;
+}
+
+.letak-obchody {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.letak-obchod {
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid #cfcfcf;
+  border-radius: 20px;
+  background: #f5f5f5;
+  color: #333;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.letak-obchod.vybrany {
+  background: #1565c0;
+  border-color: #1565c0;
+  color: #fff;
+  font-weight: 600;
+}
+
+.letak-obchod-jiny {
+  border-style: dashed;
+}
+
+.letak-nadpis-obchod {
+  margin: 14px 0 6px;
+  font-size: 0.85rem;
+  color: #595959;
+}
+
+.letak-vyrobek {
+  border: 1px solid #e0e0e0;
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.letak-vyrobek-hlava {
+  display: flex;
+  gap: 8px;
+}
+
+.letak-nazev,
+.letak-cena {
+  border: 1px solid #cfcfcf;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  color: #333;
+  /* pod 16 px si telefon při psaní sám přiblíží stránku */
+  font-size: 16px;
+}
+
+.letak-nazev {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.letak-cena {
+  width: 84px;
+  text-align: right;
+}
+
+.letak-odebrat {
+  flex: 0 0 auto;
+  width: 40px;
+  border: none;
+  border-radius: 8px;
+  background: #f0f0f0;
+  color: #333;
+  cursor: pointer;
+}
+
+.letak-vyrobek-udaje {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  font-size: 0.9rem;
+}
+
+.letak-puvodni {
+  color: #6b6b6b;
+}
+
+.letak-podminka {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #fff3e0;
+  color: #8a3b00;
+}
+
+.letak-varovani {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff3e0;
+  color: #8a3b00;
+  font-size: 0.85rem;
+}
+
+.letak-chyba {
+  margin-bottom: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #ffebee;
+  color: #a31515;
+  line-height: 1.4;
+}
+
+/* ── porovnání ── */
+.letak-por {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f1f8e9;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.letak-por-ceka {
+  background: #f5f5f5;
+  color: #595959;
+}
+
+.letak-por-levneji {
+  background: #fff8e1;
+}
+
+.letak-por-nadpis {
+  font-weight: 600;
+}
+
+.letak-por-podnadpis {
+  margin-top: 6px;
+  font-size: 0.8rem;
+  color: #595959;
+}
+
+.letak-por ul {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+
+.letak-por-obchod {
+  font-weight: 600;
+  color: #1565c0;
+}
+
+.letak-por-kdy,
+.letak-por-dodatek {
+  color: #595959;
+  font-size: 0.85em;
+}
+
+.letak-por-podobne {
+  margin-top: 6px;
+}
+
+.letak-por-podobne summary {
+  padding: 6px 0;
+  cursor: pointer;
+  color: #595959;
+}
+
+.letak-por-pozn {
+  margin-top: 6px;
+  font-size: 0.75rem;
+  color: #5f5f5f;
+}
+
+/* ── další výrobky a tlačítka ── */
+.letak-dalsi-nadpis {
+  margin: 4px 0 6px;
+  font-size: 0.85rem;
+  color: #595959;
+}
+
+.letak-dalsi {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.letak-dalsi-polozka {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px dashed #bdbdbd;
+  border-radius: 8px;
+  background: none;
+  color: #333;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.letak-tlacitka {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.letak-btn {
+  flex: 1 1 0;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid #cfcfcf;
+  border-radius: 10px;
+  background: #f5f5f5;
+  color: #333;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.letak-btn-hlavni {
+  background: #2e7d32;
+  border-color: #2e7d32;
+  color: #fff;
+  font-weight: 600;
+}
+
+.letak-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.letak-btn-pridat {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.letak-hotovo {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: #f1f8e9;
+  line-height: 1.4;
+}
+
+.letak-nauceno {
+  font-size: 0.85rem;
+  color: #595959;
+}
+
+.letak-detail-nazev {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.letak-detail-cena {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.letak-detail-udaje {
+  margin-bottom: 10px;
+  font-size: 0.85rem;
+  color: #595959;
+}
+
+/* Dlouhý název z letáku: na telefonu se zalomí, místo aby cenovku a koš
+   vytlačil z obrazovky. */
+@media (max-width: 768px) {
+  .shopping-widget-item .item-main {
+    min-width: 0;
+  }
+
+  .shopping-widget-item .item-text {
+    min-width: 0;
+    white-space: normal;
+  }
+}

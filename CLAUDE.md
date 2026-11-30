@@ -40,6 +40,15 @@ Scraper kupi.cz na Apify **nepíše do Firestore přímo** (do 8/2026 to dělal 
 - Zkouška `npm run test:ceny-doporuceni` (tip „Doporučení: …", z FD, od 30. 9. 2026 se souhlasem Jarka): **10/10**; kalibrace `DOPORUCENI_SOUBOR=<starý shoppingAnalyzer.ts>` 6×, s `CENY_SOUBOR=<staré hledání>` navíc zopakuje doslova „V Billa ušetříš 13 Kč oproti Kaufland, platí do 29. 9.". **Kdo mění `shoppingAnalyzer.ts` nebo hledání, pouští obě zkoušky.** `test:ceny-obrazovka` tu NENÍ (v FD potřebuje ukázku `npm run demo` s falešnou databází a Playwright — tady nic z toho; 30. 9. Jarek chtěl jen zkoušku doporučení).
 - Nový serverový slovník platí až pro DALŠÍ dávku ze scraperu. Mezidobí (nový web, v databázi staré kategorie) je změřené: všech 50 hledání projde.
 
+## Fotka z letáku (📷 u nákupního seznamu, 30. 11. 2026)
+- `FotoLetaku.tsx` (tlačítko + okno) → `AI/services/cteniLetaku.ts` (fotka zmenšená a bez GPS → Gemini, klíč jako hlas) → `api/letakMatching.ts` (čistá logika: poznání obchodu, „levněji jinde"). Položka nese `letak` (`LetakInfo`), cenovku kreslí `Cenovka` v `LetakBadge.tsx`; po konci letáku zase běžný `PriceBadge`. Nic se nezapíše bez potvrzení.
+- **Obchod se pozná hlavně podle CEN** ze všech výrobků na fotce proti `priceDeals` (logo na výřezu nebývá), logo jen přidá hlas; při remíze se ptá, nehádá.
+- **„Levněji" jen u TÉHOŽ výrobku** (`jeTotez`, slova se musí krýt celá) — schválně přísnější než `priceMatching.ts`, do kterého to nepatří (je 1:1 s FD). kupi.cz NEUVÁDÍ velikost balení (u 3 435 z 3 435 nabídek chybí) → cena pod 55 % letákové = „asi jiné balení".
+- **Učení**: po potvrzení alias „jak tomu říká leták" → název na kupi.cz, jen když sedí obchod + cena na haléř, jen víceslovné.
+- Modely Gemini: `gemini-3.6-flash` (3 s), záloha `*-latest`. `gemini-flash-latest` 30. 11. neodpovídal ani za 45 s a `gemini-3.1-flash` / `gemini-3-flash` (zálohy v `geminiApi.ts` a `functions/src/parseRecipeUrl.ts`) vracejí 404 = NEEXISTUJÍ — tam zatím neopraveno.
+- Zkouška `npm run test:letak` **76/76** (Jarkova fotka Penny: Müller Mix 12,90 měl ve stejném týdnu i Albert). Kdo mění `letakMatching.ts`, pouští ji; kdo `shoppingAnalyzer.ts`, i `test:ceny-doporuceni`.
+- V FD tohle NENÍ.
+
 ## Kontrola typů
 `tsc --noEmit -p tsconfig.app.json` (spouštět přes `& "C:\Program Files\nodejs\node.exe" node_modules\typescript\bin\tsc` — npx tsc tu zlobí).
 

@@ -44,9 +44,10 @@ Scraper kupi.cz na Apify **nepíše do Firestore přímo** (do 8/2026 to dělal 
 - `FotoLetaku.tsx` (tlačítko + okno) → `AI/services/cteniLetaku.ts` (fotka zmenšená a bez GPS → Gemini, klíč jako hlas) → `api/letakMatching.ts` (čistá logika: poznání obchodu, „levněji jinde"). Položka nese `letak` (`LetakInfo`), cenovku kreslí `Cenovka` v `LetakBadge.tsx`; po konci letáku zase běžný `PriceBadge`. Nic se nezapíše bez potvrzení.
 - **Obchod se pozná hlavně podle CEN** ze všech výrobků na fotce proti `priceDeals` (logo na výřezu nebývá), logo jen přidá hlas; při remíze se ptá, nehádá.
 - **„Levněji" jen u TÉHOŽ výrobku** (`jeTotez`, slova se musí krýt celá) — schválně přísnější než `priceMatching.ts`, do kterého to nepatří (je 1:1 s FD). kupi.cz NEUVÁDÍ velikost balení (u 3 435 z 3 435 nabídek chybí) → cena pod 55 % letákové = „asi jiné balení".
+- **Přepnutí na levnější obchod** = `letak.vybrano` (údaje z letáku zůstávají, jde vrátit). Platí do konce té akce (`platnaVolba`), pak se položka sama vrátí na leták. Porovnává se vždy proti letáku; změna obchodu letáku přepnutí ruší.
 - **Učení**: po potvrzení alias „jak tomu říká leták" → název na kupi.cz, jen když sedí obchod + cena na haléř, jen víceslovné.
 - Modely Gemini: `gemini-3.6-flash` (3 s), záloha `*-latest`. `gemini-flash-latest` 30. 11. neodpovídal ani za 45 s a `gemini-3.1-flash` / `gemini-3-flash` (zálohy v `geminiApi.ts` a `functions/src/parseRecipeUrl.ts`) vracejí 404 = NEEXISTUJÍ — tam zatím neopraveno.
-- Zkouška `npm run test:letak` **76/76** (Jarkova fotka Penny: Müller Mix 12,90 měl ve stejném týdnu i Albert). Kdo mění `letakMatching.ts`, pouští ji; kdo `shoppingAnalyzer.ts`, i `test:ceny-doporuceni`.
+- Zkouška `npm run test:letak` **83/83** (Jarkova fotka Penny: Müller Mix 12,90 měl ve stejném týdnu i Albert). Kdo mění `letakMatching.ts`, pouští ji; kdo `shoppingAnalyzer.ts`, i `test:ceny-doporuceni`.
 - V FD tohle NENÍ.
 
 ## Kontrola typů

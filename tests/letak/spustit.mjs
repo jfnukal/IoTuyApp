@@ -140,6 +140,17 @@ for (const [a, b, cekal] of [
 ]) zkus(`učit? ${a}`, L.stojiZaNauceni(a, b), cekal);
 zkus('oprava × přezdívka', [L.jeOprava('Jogurt Müller Mix', 'Jogurt Miller Mix'), L.jeOprava('Johančin jogurt', 'Jogurt Müller Mix')], [true, false]);
 zkus('prošlý leták', ['2026-12-07', '2026-12-08', '2026-12-09'].map((d) => L.jeProslyLetak(letak(), d)), [false, false, true]);
+// 6) přepnutí na levnější obchod
+const kl = por().levnejsi[0];
+const prepnuty = letak({ vybrano: L.volbaZNabidky(kl) });
+zkus('volba z nabídky', prepnuty.vybrano, { obchod: 'Kaufland', nazev: 'Jogurt Müller Mix', cena: 11.9, od: '2026-11-25', do: '2026-12-01' });
+zkus('platí do konce akce, pak zpět leták', ['2026-11-30', '2026-12-01', '2026-12-02'].map((d) => L.platnaVolba(prepnuty, d)?.obchod ?? null), ['Kaufland', 'Kaufland', null]);
+zkus('bez přepnutí (i stará položka)', [L.platnaVolba(letak(), DNES), L.platnaVolba(letak({ vybrano: null }), DNES)], [null, null]);
+zkus('je to ta vybraná?', [L.jeVybrana(prepnuty.vybrano, kl), L.jeVybrana(prepnuty.vybrano, por().ostatni[0]), L.jeVybrana(null, kl)], [true, false, false]);
+zkus('přepnutí porovnání nemění', strucne(por({ vybrano: prepnuty.vybrano }).levnejsi), ['Kaufland 11.9 Jogurt Müller Mix']);
+const delsi = letak({ vybrano: { ...prepnuty.vybrano, do: '2026-12-20' } });
+zkus('leták skončil, volba běží', ['2026-12-09', '2026-12-21'].map((d) => L.jeProslyLetak(delsi, d)), [false, true]);
+zkus('skončený leták není nabídka', [L.letakJakoNabidka(delsi, '2026-12-09'), L.letakJakoNabidka(delsi, '2026-12-08')?.store], [null, 'Penny']);
 zkus('leták bez data neprošel', L.jeProslyLetak(letak({ do: null }), '2027-05-01'), false);
 
 console.log(`\nCELKEM: ${ok} z ${ok + padlo} v pořádku, ${padlo} padlo\n`);

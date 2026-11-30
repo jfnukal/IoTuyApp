@@ -300,6 +300,42 @@
   font-size: 0.85em;
 }
 
+.letak-por li {
+  margin-top: 4px;
+}
+
+.letak-prepnout {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px solid #2e7d32;
+  border-radius: 10px;
+  background: #2e7d32;
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.letak-prepnout-zpet {
+  background: #fff;
+  color: #1b5e20;
+}
+
+.letak-prepnout:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.letak-prepnuto {
+  display: block;
+  margin-top: 4px;
+  color: #1b5e20;
+  font-weight: 600;
+}
+
 .letak-por-podobne {
   margin-top: 6px;
 }

@@ -7,7 +7,12 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { firestoreService } from '../../../services/firestoreService';
 import { cenaCesky } from '../../../api/priceMatching';
-import { jeProslyLetak, platnostTextem, type LetakInfo } from '../../../api/letakMatching';
+import {
+  jeProslyLetak,
+  platnaVolba,
+  platnostTextem,
+  type LetakInfo,
+} from '../../../api/letakMatching';
 import { useDnes } from '../../../hooks/useDnes';
 import type { ShoppingItem } from '../../../types';
 import { PriceBadge } from './PriceBadge';
@@ -42,18 +47,24 @@ const LetakBadge: React.FC<{ item: ShoppingItem; letak: LetakInfo }> = ({ item, 
   const [otevreno, setOtevreno] = useState(false);
   const [uklada, setUklada] = useState(false);
 
-  const levnejsi = vysledek.stav === 'hotovo' ? vysledek.porovnani.levnejsi[0] : undefined;
-  const zacne = letak.od !== null && letak.od > dnes;
-  const odKdy = zacne ? platnostTextem(letak.od, null) : null;
+  /* Cenovka ukazuje to, kde se bude kupovat: přepnutý obchod, jinak leták.
+     Zelená šipka jen když je někde ještě levněji. */
+  const volba = platnaVolba(letak, dnes);
+  const kde = volba ?? letak;
+  const nejlevnejsi = vysledek.stav === 'hotovo' ? vysledek.porovnani.levnejsi[0] : undefined;
+  const levnejsi =
+    nejlevnejsi && (!volba || nejlevnejsi.priceNum < volba.cena - 0.006) ? nejlevnejsi : undefined;
+  const zacne = kde.od !== null && kde.od > dnes;
+  const odKdy = zacne ? platnostTextem(kde.od, null) : null;
   const platnost = platnostTextem(letak.od, letak.do);
 
-  const zmenObchod = async (obchod: string) => {
-    if (obchod === letak.obchod || uklada) return;
+  const uloz = async (zmena: Partial<LetakInfo>) => {
+    if (uklada) return;
     setUklada(true);
     try {
-      await firestoreService.updateShoppingItem(item.id, { letak: { ...letak, obchod } });
+      await firestoreService.updateShoppingItem(item.id, { letak: { ...letak, ...zmena } });
     } catch {
-      alert('Změnu obchodu se nepodařilo uložit. Zkus to znovu.');
+      alert('Změnu se nepodařilo uložit. Zkus to znovu.');
     } finally {
       setUklada(false);
     }
@@ -70,9 +81,9 @@ const LetakBadge: React.FC<{ item: ShoppingItem; letak: LetakInfo }> = ({ item, 
         }}
         title="Z fotky letáku — ťukni pro podrobnosti"
       >
-        <Kolecko obchod={letak.obchod} />
+        <Kolecko obchod={kde.obchod} />
         <span className={levnejsi ? 'letak-badge-vlastni' : undefined}>
-          {letak.cena !== null ? cenaCesky(letak.cena) : '📷'}
+          {kde.cena !== null ? cenaCesky(kde.cena) : '📷'}
         </span>
         {odKdy && <span className="letak-badge-od">⏳{levnejsi ? '' : ` ${odKdy}`}</span>}
         {levnejsi && (
@@ -125,11 +136,22 @@ const LetakBadge: React.FC<{ item: ShoppingItem; letak: LetakInfo }> = ({ item, 
                   .filter(Boolean)
                   .join(' · ')}
               </div>
-              <LetakPorovnani letak={letak} vysledek={vysledek} />
+              <LetakPorovnani
+                letak={letak}
+                vysledek={vysledek}
+                zamceno={uklada}
+                onVyber={(v) => uloz({ vybrano: v })}
+              />
               <div className="letak-nadpis-obchod">
                 {uklada ? 'Ukládám…' : 'Odkud je leták? (ťuknutím změníš)'}
               </div>
-              <VyberObchodu hodnota={letak.obchod} onZmena={zmenObchod} />
+              <VyberObchodu
+                hodnota={letak.obchod}
+                onZmena={(o) => {
+                  // Jiný leták = jiné porovnání, přepnutí se ruší.
+                  if (o !== letak.obchod) void uloz({ obchod: o, vybrano: null });
+                }}
+              />
             </div>
           </div>,
           document.body

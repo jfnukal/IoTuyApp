@@ -5,10 +5,21 @@
 import React from 'react';
 import type { PriceResult } from '../../../api/pricesAPI';
 import { cenaCesky } from '../../../api/priceMatching';
-import type { LetakInfo } from '../../../api/letakMatching';
+import {
+  jeVybrana,
+  platnaVolba,
+  volbaZNabidky,
+  type LetakInfo,
+  type VybranaNabidka,
+} from '../../../api/letakMatching';
+import { useDnes } from '../../../hooks/useDnes';
 import { kdyPlati, type StavPorovnani } from './usePorovnani';
 
-const Radek: React.FC<{ r: PriceResult; dodatek?: string }> = ({ r, dodatek }) => {
+const Radek: React.FC<{ r: PriceResult; dodatek?: string; children?: React.ReactNode }> = ({
+  r,
+  dodatek,
+  children,
+}) => {
   const kdy = kdyPlati(r);
   return (
     <li>
@@ -20,6 +31,7 @@ const Radek: React.FC<{ r: PriceResult; dodatek?: string }> = ({ r, dodatek }) =
           {kdy}
         </span>
       )}
+      {children}
     </li>
   );
 };
@@ -27,9 +39,30 @@ const Radek: React.FC<{ r: PriceResult; dodatek?: string }> = ({ r, dodatek }) =
 interface LetakPorovnaniProps {
   letak: LetakInfo;
   vysledek: StavPorovnani;
+  /** Přepnout položku na levnější obchod; `null` = zpět na leták. */
+  onVyber: (volba: VybranaNabidka | null) => void;
+  zamceno?: boolean;
 }
 
-export const LetakPorovnani: React.FC<LetakPorovnaniProps> = ({ letak, vysledek }) => {
+export const LetakPorovnani: React.FC<LetakPorovnaniProps> = ({
+  letak,
+  vysledek,
+  onVyber,
+  zamceno = false,
+}) => {
+  const dnes = useDnes();
+  const volba = platnaVolba(letak, dnes);
+  const zpet = volba && (
+    <button
+      type="button"
+      className="letak-prepnout letak-prepnout-zpet"
+      disabled={zamceno}
+      onClick={() => onVyber(null)}
+    >
+      ↩ Zpět na leták{letak.obchod ? ` (${letak.obchod})` : ''}
+    </button>
+  );
+
   if (vysledek.stav === 'pocitam') {
     return <div className="letak-por letak-por-ceka">Hledám, jestli to není jinde levnější…</div>;
   }
@@ -37,6 +70,7 @@ export const LetakPorovnani: React.FC<LetakPorovnaniProps> = ({ letak, vysledek 
     return (
       <div className="letak-por letak-por-ceka">
         Ceny ostatních obchodů se teď nepodařilo načíst.
+        {zpet}
       </div>
     );
   }
@@ -56,13 +90,27 @@ export const LetakPorovnani: React.FC<LetakPorovnaniProps> = ({ letak, vysledek 
                 key={i}
                 r={r}
                 dodatek={`(o ${cenaCesky(Math.round((cena - r.priceNum) * 100) / 100)})`}
-              />
+              >
+                {jeVybrana(volba, r) ? (
+                  <span className="letak-prepnuto">✓ Přepnuto na {r.store}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="letak-prepnout"
+                    disabled={zamceno}
+                    onClick={() => onVyber(volbaZNabidky(r))}
+                  >
+                    ⇄ Přepnout na {r.store}
+                  </button>
+                )}
+              </Radek>
             ))}
           </ul>
         </>
       ) : (
         <div className="letak-por-nadpis">✅ Levněji jsem to v akci nikde nenašel</div>
       )}
+      {zpet}
 
       {ostatni.length > 0 && (
         <>

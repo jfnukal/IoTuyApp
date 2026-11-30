@@ -21,6 +21,7 @@ import {
   type LetakInfo,
   type PrectenaFotka,
   type TipObchodu,
+  type VybranaNabidka,
   type VyrobekZFotky,
 } from '../../../api/letakMatching';
 import { CteniLetakuError, prectiLetak, pripravFotku } from '../../../AI/services/cteniLetaku';
@@ -47,6 +48,7 @@ interface Radek {
   vybrano: boolean;
   nazev: string;
   cena: string;
+  prepnuto: VybranaNabidka | null;
 }
 
 const cenaDoPole = (c: number | null): string =>
@@ -70,6 +72,7 @@ const letakZRadku = (r: Radek, f: PrectenaFotka, obchod: string | null): LetakIn
     podminka: r.v.podminka,
     od: f.od,
     do: f.do,
+    vybrano: r.prepnuto,
   };
 };
 
@@ -99,7 +102,7 @@ const VybranyVyrobek: React.FC<VybranyProps> = ({ radek, letak, onZmena, onPorov
           value={radek.nazev}
           maxLength={100}
           aria-label="Název na seznam"
-          onChange={(e) => onZmena({ nazev: e.target.value })}
+          onChange={(e) => onZmena({ nazev: e.target.value, prepnuto: null })}
         />
         <button
           type="button"
@@ -118,7 +121,7 @@ const VybranyVyrobek: React.FC<VybranyProps> = ({ radek, letak, onZmena, onPorov
             inputMode="decimal"
             placeholder="cena"
             aria-label="Cena z letáku v korunách"
-            onChange={(e) => onZmena({ cena: e.target.value })}
+            onChange={(e) => onZmena({ cena: e.target.value, prepnuto: null })}
           />{' '}
           Kč
         </label>
@@ -133,7 +136,11 @@ const VybranyVyrobek: React.FC<VybranyProps> = ({ radek, letak, onZmena, onPorov
           ⚠️ Cena mi nesedí se slevou na letáku — zkontroluj ji.
         </div>
       )}
-      <LetakPorovnani letak={letak} vysledek={vysledek} />
+      <LetakPorovnani
+        letak={letak}
+        vysledek={vysledek}
+        onVyber={(prepnuto) => onZmena({ prepnuto })}
+      />
     </div>
   );
 };
@@ -197,6 +204,7 @@ const OknoFotky: React.FC<OknoProps> = ({ soubor, onZavrit, onVyfotit, onGalerie
             vybrano: v.hlavni,
             nazev: v.nazev,
             cena: cenaDoPole(v.cena),
+            prepnuto: null,
           }))
         );
         setStav({ druh: 'vysledek', fotka, tip });
@@ -342,6 +350,7 @@ const OknoFotky: React.FC<OknoProps> = ({ soubor, onZavrit, onVyfotit, onGalerie
             <VyberObchodu
               hodnota={obchod}
               onZmena={(o) => {
+                if (o !== obchod) setRadky((r) => r.map((x) => ({ ...x, prepnuto: null })));
                 setObchod(o);
                 setRucneObchod(true);
               }}

@@ -17,7 +17,8 @@ export type StavPorovnani =
 export function usePorovnani(letak: LetakInfo): StavPorovnani {
   const den = useDnes();
   const [vysledek, setVysledek] = useState<StavPorovnani>({ stav: 'pocitam' });
-  const klic = JSON.stringify(letak);
+  // Přepnutí na jiný obchod porovnání nemění — počítá se vždycky proti letáku.
+  const klic = JSON.stringify({ ...letak, vybrano: null });
 
   useEffect(() => {
     let zije = true;

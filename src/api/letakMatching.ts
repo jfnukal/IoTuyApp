@@ -53,6 +53,15 @@ export interface PrectenaFotka {
   vyrobky: VyrobekZFotky[];
 }
 
+/** Levnější nabídka jinde, na kterou si člověk položku přepnul. */
+export interface VybranaNabidka {
+  obchod: string;
+  nazev: string;
+  cena: number;
+  od: string | null;
+  do: string | null;
+}
+
 /** Co se uloží k položce seznamu (Firestore — proto null, nikdy undefined). */
 export interface LetakInfo {
   obchod: string | null;
@@ -64,6 +73,9 @@ export interface LetakInfo {
   podminka: string | null;
   od: string | null;
   do: string | null;
+  /** Přepnuto na levnější obchod. Údaje z letáku zůstávají — jde to vrátit
+   *  a po konci té akce se položka vrátí na leták sama (`platnaVolba`). */
+  vybrano?: VybranaNabidka | null;
 }
 
 /* ══ 1) ODPOVĚĎ GEMINI ═══════════════════════════════════════════════════ */
@@ -386,9 +398,30 @@ export const platnostTextem = (od: string | null, konec: string | null): string 
   return null;
 };
 
-/** Leták z fotky už skončil → položka se chová jako ručně napsaná. */
-export const jeProslyLetak = (l: Pick<LetakInfo, 'do'>, dnes: string): boolean =>
-  l.do !== null && l.do < dnes;
+/** Leták z fotky už skončil (a ani přepnutá nabídka neběží) → položka se chová
+ *  jako ručně napsaná. */
+export const jeProslyLetak = (
+  l: Pick<LetakInfo, 'do' | 'vybrano'>,
+  dnes: string
+): boolean => l.do !== null && l.do < dnes && !platnaVolba(l, dnes);
+
+/** Obchod, na který je položka přepnutá — dokud jeho akce neskončí. */
+export const platnaVolba = (
+  l: Pick<LetakInfo, 'vybrano'>,
+  dnes: string
+): VybranaNabidka | null =>
+  l.vybrano && !(l.vybrano.do !== null && l.vybrano.do < dnes) ? l.vybrano : null;
+
+export const volbaZNabidky = (r: PriceResult): VybranaNabidka => ({
+  obchod: r.store,
+  nazev: r.productName ?? '',
+  cena: r.priceNum,
+  od: r.validFrom ?? null,
+  do: r.validUntil ?? null,
+});
+
+export const jeVybrana = (v: VybranaNabidka | null | undefined, r: PriceResult): boolean =>
+  !!v && v.obchod === r.store && stejnaCena(v.cena, r.priceNum) && v.do === (r.validUntil ?? null);
 
 export type PodobnaNabidka = PriceResult & {
   /** Název sedí, ale cena je moc nízká — nejspíš menší balení. */
@@ -503,7 +536,7 @@ export const porovnejLetak = (
 
 /** Nabídka z fotky ve tvaru běžné nabídky (cenovka, doporučení obchodu). */
 export const letakJakoNabidka = (l: LetakInfo, dnes: string): PriceResult | null =>
-  l.obchod && l.cena !== null
+  l.obchod && l.cena !== null && !(l.do !== null && l.do < dnes)
     ? {
         store: l.obchod,
         price: cenaCesky(l.cena),

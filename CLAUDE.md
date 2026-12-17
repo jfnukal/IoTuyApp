@@ -58,6 +58,7 @@ Scraper kupi.cz na Apify **nepíše do Firestore přímo** (do 8/2026 to dělal 
 - Widgety V2 jsou self-contained: vlastní data/subscriptions, žádné props od rodiče.
 - Env klíče (Tuya, Gemini) jen v `.env` (gitignore) a Netlify UI.
 - Netlify funkce (`netlify/functions/`) pouští jen přihlášenou rodinu: klient posílá Firebase ID token (`tuyaService.callFunction`), funkce ho ověří v `netlify/lib/familyAuth.cjs` (podpis klíči Google + zkušební čtení `appSettings/main` → rozhodnou Firestore pravidla `isFamily()`, žádné env proměnné). Nová funkce = `exports.handler = protect(handler, { methods })`. Pravidlo pro `appSettings` musí zůstat jen pro rodinu.
+- **Výjimka `teplota.js`** (17. 12. 2026): venkovní teplota pro aplikaci Fuki Kino v projektoru, který Google přihlášení nemá. Místo `protect()` vlastní klíč v hlavičce `Authorization`, v repu je jen jeho otisk SHA-256. Čte jediný senzor (ID je v kódu, stejné jako ve `WeatherMiniWidget.tsx`), ven jde jen teplota a čas. Zkouška `npm run test:teplota`.
 - Plná synchronizace (tlačítko Synchronizovat → `deviceService.saveUserDevices`) maže zařízení chybějící v Tuya jen podle úplného seznamu (`method: 'automatic'`) a nejvýš max(3, 10 %) naráz — jinak je nechá a stránka Zařízení ukáže hlášení. `get-device-list` při výpadku vrací 502, žádný „nouzový" seznam (ten dřív hrozil smazáním skoro všech zařízení i s místnostmi a nastavením karet).
 
 ## Známé otevřené problémy (neřešit znovu od nuly — viz paměť)

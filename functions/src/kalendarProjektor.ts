@@ -52,12 +52,12 @@ const datum = (v: unknown): string | null => {
   return m && !Number.isNaN(Date.parse(m[0])) ? m[0] : null;
 };
 
-/** Koná se událost v tenhle den? U opakované se bere každý její výskyt jako jednodenní. */
-export function konaSe(e: Udalost, den: string): boolean {
+/** Začíná událost v tenhle den? Výjimky i konec opakování se vztahují ke dni začátku. */
+function zacina(e: Udalost, den: string): boolean {
   const od = datum(e.date);
   if (!od || den < od) return false;
   const r = e.recurring;
-  if (!r || !r.frequency) return den <= (datum(e.endDate) ?? od);
+  if (!r || !r.frequency) return den === od;
   if (Array.isArray(r.exceptions) && r.exceptions.some((x) => datum(x) === den)) return false;
   const konec = r.endType === 'date' ? datum(r.endDate) : null;
   if (konec && den > konec) return false;
@@ -96,13 +96,28 @@ export function konaSe(e: Udalost, den: string): boolean {
   return !(r.endType === 'count' && Number(r.endCount) > 0 && poradi >= Number(r.endCount));
 }
 
+/** Den, kdy začal výskyt, který v tenhle den trvá. Při překryvu ten nejnovější. */
+export function zacatek(e: Udalost, den: string): string | null {
+  const od = datum(e.date);
+  if (!od || den < od) return null;
+  const delka = Math.max(0, cislo(datum(e.endDate) ?? od) - cislo(od));
+  if (!e.recurring?.frequency) return cislo(den) <= cislo(od) + delka ? od : null;
+  for (let i = 0; i <= Math.min(delka, 366); i++) {
+    const zkus = text(cislo(den) - i);
+    if (zacina(e, zkus)) return zkus;
+  }
+  return null;
+}
+
+export const konaSe = (e: Udalost, den: string): boolean => zacatek(e, den) !== null;
+
 export function sestavDny(udalosti: Udalost[], clenove: Array<{ name?: unknown; birthday?: unknown }>, dnes: string): Den[] {
   return Array.from({ length: DNU }, (_, i) => text(cislo(dnes) + i)).map((den) => {
     const dnesni = udalosti.filter((e) => e.type !== 'personal' && typeof e.title === 'string' && e.title.trim() && konaSe(e, den));
     const vysledek = dnesni.map((e) => {
       const m = !e.isAllDay && typeof e.time === 'string' ? /^(\d{1,2}):(\d{2})/.exec(e.time) : null;
       // Vícedenní má čas jen první den.
-      const cas = m && (e.recurring?.frequency || datum(e.date) === den) ? `${Number(m[1])}:${m[2]}` : '';
+      const cas = m && zacatek(e, den) === den ? `${Number(m[1])}:${m[2]}` : '';
       return { cas, nazev: String(e.title).trim().slice(0, 120) };
     });
     for (const c of clenove) {

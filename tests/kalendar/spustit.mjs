@@ -23,6 +23,14 @@ over('31. v měsíci', ['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30'],
 over('narozeniny po mnoha letech', ['2026-12-18'], dny(r('1980-12-18', { frequency: 'yearly' }), '2026-12-01', 60));
 over('29. února', ['2027-02-28'], dny(r('2024-02-29', { frequency: 'yearly' }), '2027-02-20', 20));
 over('přes změnu času', ['2026-10-18', '2026-10-25', '2026-11-01'], dny(r('2026-10-18', { frequency: 'weekly', daysOfWeek: [0] }), '2026-10-12', 25));
+over('vícedenní každý týden', ['2026-12-17', '2026-12-18', '2026-12-24', '2026-12-25', '2026-12-31', '2027-01-01'], dny({ ...r('2026-12-17', { frequency: 'weekly' }), endDate: '2026-12-18' }, '2026-12-10', 25));
+over('vícedenní přes změnu času', ['2026-10-17', '2026-10-18', '2026-10-19', '2026-10-24', '2026-10-25', '2026-10-26'], dny({ ...r('2026-10-17', { frequency: 'weekly' }), endDate: '2026-10-19' }, '2026-10-10', 18));
+over('vícedenní přes jarní změnu času', ['2027-03-27', '2027-03-28', '2027-03-29'], dny({ ...r('2026-03-27', { frequency: 'yearly' }), endDate: '2026-03-29' }, '2027-03-20', 20));
+over('výjimka ruší celý výskyt', ['2026-12-17', '2026-12-18', '2026-12-31', '2027-01-01'], dny({ ...r('2026-12-17', { frequency: 'weekly', exceptions: ['2026-12-24'] }), endDate: '2026-12-18' }, '2026-12-10', 25));
+over('výjimka na druhý den nic neruší', ['2026-12-24', '2026-12-25'], dny({ ...r('2026-12-17', { frequency: 'weekly', exceptions: ['2026-12-25'] }), endDate: '2026-12-18' }, '2026-12-20', 7));
+over('poslední výskyt doběhne za konec', ['2026-12-17', '2026-12-18', '2026-12-24', '2026-12-25'], dny({ ...r('2026-12-17', { frequency: 'weekly', endType: 'date', endDate: '2026-12-24' }), endDate: '2026-12-18' }, '2026-12-10', 30));
+over('poslední výskyt podle počtu', ['2026-12-17', '2026-12-18', '2026-12-24', '2026-12-25'], dny({ ...r('2026-12-17', { frequency: 'weekly', endType: 'count', endCount: 2 }), endDate: '2026-12-18' }, '2026-12-10', 30));
+over('čas jen první den opakovaného výskytu', ['18:00', '', undefined], sestavDny([{ title: 'Tábor', ...r('2026-12-10', { frequency: 'weekly' }), endDate: '2026-12-11', time: '18:00' }], [], '2026-12-17').map((d) => d.udalosti[0]?.cas));
 for (const spatne of [{}, { date: 5 }, { date: 'nesmysl' }, { date: '2026-99-99' }]) over('nesmyslná událost', false, konaSe(spatne, '2026-12-17'));
 
 const v = sestavDny([

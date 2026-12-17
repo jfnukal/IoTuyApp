@@ -7,6 +7,7 @@ export { parseRecipeUrl } from './parseRecipeUrl';
 export { daySummary } from './daySummary';
 export { taskReminders } from './taskReminders';
 export { prijmiLetaky } from './letaky';
+export { kalendarProjektor } from './kalendarProjektor';
 
 // ✅ Inicializace Firebase Admin SDK
 admin.initializeApp();

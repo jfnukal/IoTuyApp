@@ -102,8 +102,9 @@ export function zacatek(e: Udalost, den: string): string | null {
   if (!od || den < od) return null;
   const delka = Math.max(0, cislo(datum(e.endDate) ?? od) - cislo(od));
   if (!e.recurring?.frequency) return cislo(den) <= cislo(od) + delka ? od : null;
-  for (let i = 0; i <= Math.min(delka, 366); i++) {
-    const zkus = text(cislo(den) - i);
+  // Zpátky po dnech, nejdál k začátku řady. Dlouhý výskyt se nezkracuje.
+  for (let n = cislo(den); n >= Math.max(cislo(od), cislo(den) - delka); n--) {
+    const zkus = text(n);
     if (zacina(e, zkus)) return zkus;
   }
   return null;

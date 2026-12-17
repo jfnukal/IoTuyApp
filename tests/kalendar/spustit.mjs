@@ -30,6 +30,9 @@ over('výjimka ruší celý výskyt', ['2026-12-17', '2026-12-18', '2026-12-31',
 over('výjimka na druhý den nic neruší', ['2026-12-24', '2026-12-25'], dny({ ...r('2026-12-17', { frequency: 'weekly', exceptions: ['2026-12-25'] }), endDate: '2026-12-18' }, '2026-12-20', 7));
 over('poslední výskyt doběhne za konec', ['2026-12-17', '2026-12-18', '2026-12-24', '2026-12-25'], dny({ ...r('2026-12-17', { frequency: 'weekly', endType: 'date', endDate: '2026-12-24' }), endDate: '2026-12-18' }, '2026-12-10', 30));
 over('poslední výskyt podle počtu', ['2026-12-17', '2026-12-18', '2026-12-24', '2026-12-25'], dny({ ...r('2026-12-17', { frequency: 'weekly', endType: 'count', endCount: 2 }), endDate: '2026-12-18' }, '2026-12-10', 30));
+const dlouha = { ...r('2025-01-01', { frequency: 'yearly', interval: 2 }), endDate: '2026-01-10' };
+over('výskyt delší než rok', [true, true, false, true], ['2026-01-05', '2026-01-10', '2026-01-11', '2027-01-01'].map((d) => konaSe(dlouha, d)));
+over('nesmyslně vzdálený konec nic nezasekne', true, konaSe({ ...r('2000-01-01', { frequency: 'yearly', interval: 50 }), endDate: '9999-12-31' }, '2026-12-17'));
 over('čas jen první den opakovaného výskytu', ['18:00', '', undefined], sestavDny([{ title: 'Tábor', ...r('2026-12-10', { frequency: 'weekly' }), endDate: '2026-12-11', time: '18:00' }], [], '2026-12-17').map((d) => d.udalosti[0]?.cas));
 for (const spatne of [{}, { date: 5 }, { date: 'nesmysl' }, { date: '2026-99-99' }]) over('nesmyslná událost', false, konaSe(spatne, '2026-12-17'));
 

@@ -12,7 +12,7 @@ const hex = (t) => crypto.createHash('sha256').update(t).digest('hex');
 let ok = 0, chyb = 0;
 const over = (co, plati) => { if (plati) ok++; else { chyb++; console.log('✖', co); } };
 
-function priprav({ detail, stav, spadne } = {}) {
+function priprav({ udaje, spadne } = {}) {
   const volani = [], zaznam = [];
   const cas = { ted: 1_800_000_000_000 };
   class D extends Date { static now() { return cas.ted; } }
@@ -26,7 +26,7 @@ function priprav({ detail, stav, spadne } = {}) {
     const dej = (r) => ({ json: async () => (r ? { success: true, result: r } : { success: false, code: 1106, msg: 'permission deny' }) });
     if (cesta.startsWith('/v1.0/token')) return dej({ access_token: 'TOKEN' });
     over('token v hlavičce', h.access_token === 'TOKEN');
-    return cesta.endsWith('/status') ? dej(stav) : dej(detail);
+    return dej(cesta === '/v2.0/cloud/thing/bfb0ff3b441b1fc2ecv8au/shadow/properties' && udaje ? { properties: udaje } : null);
   };
   const m = { exports: {} };
   vm.runInNewContext(zdroj.replace(/(OTISK_KLICE = ')[0-9a-f]{64}/, `$1${hex(KLIC)}`), {
@@ -39,32 +39,43 @@ function priprav({ detail, stav, spadne } = {}) {
   };
   return { zavolej, volani, cas, zaznam };
 }
-const SENZOR = [{ code: 'battery_state', value: 'high' }, { code: 'va_temperature', value: -34 }, { code: 'va_humidity', value: 8120 }];
+const TED = 1_800_000_000_000, HODINA = 3_600_000;
+const senzor = (value = -34, time = TED - HODINA, code = 'va_temperature') => [{ code: 'battery_state', value: 'high', time: TED, dp_id: 4 }, { code, value, time, dp_id: 1 }, { code: 'va_humidity', value: 8120, time: TED }];
 
 {
-  const z = priprav({ detail: { online: true, status: SENZOR, local_key: 'TAJNY', ip: '1.2.3.4', lat: '49' } });
+  const z = priprav({ udaje: senzor() });
   const r = await z.zavolej();
-  over('teplota −3,4', r.kod === 200 && r.telo.teplota === -3.4 && r.telo.kdy === z.cas.ted);
+  over('teplota −3,4 a SKUTEČNÝ čas měření', r.kod === 200 && r.telo.teplota === -3.4 && r.telo.kdy === TED - HODINA);
   over('ven jde jen teplota a čas', Object.keys(r.telo).sort().join() === 'kdy,teplota');
   over('do mezipaměti se neukládá', r.hlavicky['Cache-Control'] === 'no-store');
   const n = z.volani.length;
   await z.zavolej(); over('do 5 minut se Tuya neptá', z.volani.length === n);
   z.cas.ted += 5 * 60_000 + 1; await z.zavolej(); over('pak ano', z.volani.length > n);
 }
+over('jiný název hodnoty', (await priprav({ udaje: senzor(215, TED, 'temp_current') }).zavolej()).telo.teplota === 21.5);
+{
+  // Nález z kontroly PR #2: senzor zmlkl, Tuya dál vrací poslední hodnotu.
+  const z = priprav({ udaje: senzor(-34, TED) });
+  over('čerstvá projde', (await z.zavolej()).kod === 200);
+  z.cas.ted += 3 * HODINA; const r = await z.zavolej(); over('po 3 hodinách pořád s původním časem', r.kod === 200 && r.telo.kdy === TED);
+  z.cas.ted += 4 * HODINA; over('po 7 hodinách už ne', (await z.zavolej()).kod === 503);
+  const p = priprav({ udaje: senzor(-34, TED - 6 * HODINA + 60_000) });
+  over('těsně před koncem platnosti', (await p.zavolej()).kod === 200);
+  p.cas.ted += 2 * 60_000; over('zestárne i v paměti funkce', (await p.zavolej()).kod === 503);
+}
 for (const [co, klic, metoda, kod] of [['bez klíče', null, 'GET', 401], ['cizí klíč', 'jiny', 'GET', 401], ['otisk místo klíče', hex(KLIC), 'GET', 401], ['POST', KLIC, 'POST', 405]]) {
-  const z = priprav({ detail: { online: true, status: SENZOR } });
+  const z = priprav({ udaje: senzor() });
   const r = await z.zavolej(klic, metoda);
   over(co, r.kod === kod && r.telo.teplota === undefined && z.volani.length === 0);
 }
-{
-  const z = priprav({ detail: null, stav: [{ code: 'temp_current', value: 215 }] });
-  over('detail nejde → stav', (await z.zavolej()).telo.teplota === 21.5);
-}
 for (const [co, moznosti] of [
-  ['odpojený senzor', { detail: { online: false, status: SENZOR }, stav: SENZOR }],
-  ['bez teploty', { detail: { online: true, status: [] } }],
-  ['nesmysl', { detail: { online: true, status: [{ code: 'va_temperature', value: 6553 }] } }],
-  ['text místo čísla', { detail: { online: true, status: [{ code: 'va_temperature', value: '' }] } }],
+  ['bez času měření', { udaje: senzor(-34, undefined).map(({ time, ...x }) => x) }],
+  ['čas v sekundách', { udaje: senzor(-34, TED / 1000) }],
+  ['čas z budoucnosti', { udaje: senzor(-34, TED + HODINA) }],
+  ['bez teploty', { udaje: [] }],
+  ['nesmysl', { udaje: senzor(6553) }],
+  ['text místo čísla', { udaje: senzor('') }],
+  ['Tuya nedá oprávnění', {}],
   ['výpadek Tuya', { spadne: true }],
 ]) {
   const z = priprav(moznosti); const r = await z.zavolej();

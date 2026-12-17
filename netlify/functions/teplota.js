@@ -15,7 +15,9 @@ const TUYA = 'https://openapi.tuyaeu.com';
 const KODY_TEPLOTY = ['va_temperature', 'temp_current', 'temperature', 'temp_value']; // jako getTemperature()
 const PAMET_MS = 5 * 60 * 1000; // ať se Tuya neptá při každém volání
 
-let pamet = null; // { teplota, kdy }
+const NEJSTARSI_MS = 6 * 60 * 60 * 1000; // stejně jako Cidlo v aplikaci Fuki Kino
+
+let pamet = null; // { teplota, kdy ji senzor poslal, kdy jsme ji přečetli }
 
 const otisk = (text) => crypto.createHash('sha256').update(text).digest();
 
@@ -46,24 +48,23 @@ async function tuya(cesta, token = '') {
   return data.result;
 }
 
+// Tuya si u každé hodnoty pamatuje, kdy ji senzor opravdu poslal. Jen s tímhle časem jde poznat
+// stará teplota z vybitého nebo odpojeného senzoru. Bez něj se nevrací nic a projektor ukáže předpověď.
 async function zmer() {
-  if (pamet && Date.now() - pamet.kdy < PAMET_MS) return pamet;
+  if (pamet && Date.now() - pamet.precteno < PAMET_MS) return pamet;
   const { access_token: token } = await tuya('/v1.0/token?grant_type=1');
-  let stav;
-  try {
-    const detail = await tuya(`/v1.0/devices/${SENZOR}`, token);
-    // Odpojený senzor drží v Tuya poslední hodnotu. Ta by se vydávala za dnešní.
-    if (detail.online === false) throw Object.assign(new Error('Senzor je odpojený'), { odpojeny: true });
-    stav = detail.status;
-  } catch (error) {
-    if (error.odpojeny) throw error;
-  }
-  if (!Array.isArray(stav)) stav = await tuya(`/v1.0/devices/${SENZOR}/status`, token);
-  const hodnota = KODY_TEPLOTY.map((kod) => stav.find((s) => s.code === kod)).find(Boolean)?.value;
-  const teplota = hodnota / 10;
-  if (typeof hodnota !== 'number' || teplota < -60 || teplota > 60) throw new Error('Senzor nehlásí teplotu');
-  pamet = { teplota, kdy: Date.now() };
+  const stin = await tuya(`/v2.0/cloud/thing/${SENZOR}/shadow/properties`, token);
+  const udaj = KODY_TEPLOTY.map((kod) => stin?.properties?.find((p) => p.code === kod)).find(Boolean);
+  const teplota = udaj?.value / 10;
+  if (typeof udaj?.value !== 'number' || teplota < -60 || teplota > 60) throw new Error('Senzor nehlásí teplotu');
+  pamet = { teplota, kdy: udaj.time, precteno: Date.now() };
   return pamet;
+}
+
+function cerstve({ teplota, kdy }) {
+  const stari = Date.now() - kdy;
+  if (typeof kdy !== 'number' || stari > NEJSTARSI_MS || stari < -PAMET_MS) throw new Error(`Údaj ze senzoru není čerstvý (${kdy})`);
+  return { teplota, kdy };
 }
 
 const odpoved = (statusCode, telo) => ({
@@ -76,7 +77,7 @@ exports.handler = async (event) => {
   if (event.httpMethod !== 'GET') return odpoved(405, { chyba: 'Jen GET' });
   if (!spravnyKlic(event)) return odpoved(401, { chyba: 'Neplatný klíč' });
   try {
-    return odpoved(200, await zmer());
+    return odpoved(200, cerstve(await zmer()));
   } catch (error) {
     // Podrobnosti jen do záznamu Netlify, ven ne.
     console.error('Teplota pro projektor:', error.message);

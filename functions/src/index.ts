@@ -8,6 +8,7 @@ export { daySummary } from './daySummary';
 export { taskReminders } from './taskReminders';
 export { prijmiLetaky } from './letaky';
 export { kalendarProjektor } from './kalendarProjektor';
+export { domaProjektor } from './domaProjektor';
 
 // ✅ Inicializace Firebase Admin SDK
 admin.initializeApp();

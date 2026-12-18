@@ -13,7 +13,8 @@
     "test:ceny-doporuceni": "node tests/ceny/doporuceni.mjs",
     "test:letak": "node tests/letak/spustit.mjs",
     "test:teplota": "node tests/teplota/spustit.mjs",
-    "test:kalendar": "npm --prefix functions run build && node tests/kalendar/spustit.mjs"
+    "test:kalendar": "npm --prefix functions run build && node tests/kalendar/spustit.mjs",
+    "test:doma": "npm --prefix functions run build && node tests/doma/spustit.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

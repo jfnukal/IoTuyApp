@@ -49,7 +49,7 @@ Scraper kupi.cz na Apify **nepíše do Firestore přímo** (do 8/2026 to dělal 
 - Fotka letáku bez data konce platí týden (`konecLetaku`), dřív visela napořád.
 - **Detail ceny** (`PriceDetailModal`) se otevře i u položky BEZ akce (🔍). Dodatky počítá `src/api/podobne.ts`: komu chybí platný leták (< 20 nabídek; bez toho „jinde to není" lhalo) a „Podobné jinde" → „Vyměnit" změní text položky i obchod. „Koupit jinde, i bez akce" = `obchod` + `obchodBezAkce`; taková položka se do doporučení jinam nepočítá.
 - **Albert = jen leták HYPERmarketu** (rozhodnutí Jarka 25. 8.; Albert Krnov má na kupi.cz právě ten). Supermarket má jiné ceny — když uživatel ukáže na kupi.cz „Albert supermarket", není to chyba.
-- **Kdy kupi.cz letáky zveřejňuje** (tabulka Jarka, FD `NAVRH-ceny-letaky.md` §3): Lidl pá večer–so, Kaufland ne ráno, Penny po dopoledne, Billa po večer–út ráno, Albert út 5–7; platnost většinou od středy, Lidl od pondělí. Ověření běží denním sběrem od 22. 12. 2026.
+- **Kdy kupi.cz letáky zveřejňuje** (tabulka Jarka, FD `NAVRH-ceny-letaky.md` §3): Lidl pá večer–so, Kaufland ne ráno, Penny po dopoledne, Billa po večer–út ráno, Albert út 5–7; platnost většinou od středy, Lidl od pondělí. Sběr v Apify: so + út 12:00 celý, ne + po 13:00 rychlý (`celyBlok:false`).
 - Zkouška `npm run test:hlidane` **37/37**. V FD tohle NENÍ.
 
 ## Fotka z letáku (📷 u nákupního seznamu, 30. 11. 2026)

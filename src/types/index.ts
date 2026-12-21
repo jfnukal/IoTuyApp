@@ -622,6 +622,8 @@ export interface ShoppingItem {
   letak?: LetakInfo | null;
   /** Obchod ručně vybraný u ceny („Koupit tady"); null = nejvýhodnější */
   obchod?: string | null;
+  /** „Koupit tam i bez akce" — obchod platí, i když tu věc v letáku nemá */
+  obchodBezAkce?: boolean;
 }
 
 export interface ShoppingList {

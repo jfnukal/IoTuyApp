@@ -11,7 +11,13 @@ import { jeProslyLetak, type LetakInfo } from '../../../api/letakMatching';
 import { useDnes } from '../../../hooks/useDnes';
 
 interface ShoppingRecommendationProps {
-  items: Array<{ text: string; completed: boolean; letak?: LetakInfo | null; obchod?: string | null }>;
+  items: Array<{
+    text: string;
+    completed: boolean;
+    letak?: LetakInfo | null;
+    obchod?: string | null;
+    obchodBezAkce?: boolean;
+  }>;
   obchody: StavyObchodu;
 }
 
@@ -67,7 +73,8 @@ export const ShoppingRecommendation: React.FC<ShoppingRecommendationProps> = ({
                 ? nabidkyKLetaku(letak)
                 : findAllDeals(item.text)),
               obchody,
-              item.obchod
+              item.obchod,
+              item.obchodBezAkce
             ),
         };
       });

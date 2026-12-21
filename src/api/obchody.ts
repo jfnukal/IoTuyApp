@@ -47,8 +47,11 @@ export const seradObchody = (
 export const jenKamChodime = (
   nabidky: PriceResult[],
   stavy: StavyObchodu,
-  vybrany?: string | null
+  vybrany?: string | null,
+  /** Koupí se tam, i když to v akci není → jinde se s položkou nepočítá. */
+  iBezAkce = false
 ): PriceResult[] => {
   const zVybraneho = vybrany ? nabidky.filter((r) => r.store === vybrany) : [];
+  if (vybrany && iBezAkce) return zVybraneho;
   return zVybraneho.length > 0 ? zVybraneho : nabidky.filter((r) => stavy[r.store] !== 'ne');
 };

@@ -3,9 +3,16 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import {
   type PriceResult,
+  dodatekKCene,
   zapomenHledani,
 } from '../../../api/pricesAPI';
 import { deleteAliasBySearch, clearAliasCache } from '../../../api/aliasesAPI';
+import { OBCHODY_S_CENAMI } from '../../../api/letakMatching';
+import { kdyPlatiText } from '../../../api/hlidane';
+import { useShoppingList } from '../../../contexts/ShoppingListContext';
+import { useVerzeCen } from '../../../hooks/useVerzeCen';
+import type { ShoppingItem } from '../../../types';
+import { VyberObchodu } from './VyberObchodu';
 import { ObchodyRodiny } from './ObchodyRodiny';
 import { ObnovitCeny } from './ObnovitCeny';
 import './ShoppingListModal.css';
@@ -14,23 +21,50 @@ import './Hlidane.css';
 interface PriceDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
-  itemName: string;
+  item: ShoppingItem;
+  /** Prázdné = v letácích to není; okno pak nabídne ostatní možnosti. */
   offers: PriceResult[];
-  /** Obchod ručně vybraný u položky (i když ho teď v akci nemá). */
-  vybrany: string | null;
-  onVyberObchod: (obchod: string | null) => void;
+  onHledatRucne: () => void;
   onWrongProduct?: () => void; // Callback pro "toto není správný produkt"
 }
 
 const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
   isOpen,
   onClose,
-  itemName,
+  item,
   offers,
-  vybrany,
-  onVyberObchod,
+  onHledatRucne,
   onWrongProduct,
 }) => {
+  const itemName = item.text;
+  const vybrany = item.obchod ?? null;
+  const { obchody, vyberObchod, vymenPolozku } = useShoppingList();
+  const verzeCen = useVerzeCen();
+  const [dodatek, setDodatek] = React.useState<{ bezLetaku: string[]; podobne: PriceResult[] }>({
+    bezLetaku: [],
+    podobne: [],
+  });
+  const [jinyObchod, setJinyObchod] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!isOpen) {
+      setJinyObchod(false);
+      return;
+    }
+    let zije = true;
+    const nechodime = Object.keys(obchody).filter((o) => obchody[o] === 'ne');
+    dodatekKCene(itemName, offers, nechodime)
+      .then((d) => {
+        if (zije) setDodatek(d);
+      })
+      .catch(() => {
+        /* bez dodatku; že ceny nejdou načíst, řekne cenovka */
+      });
+    return () => {
+      zije = false;
+    };
+  }, [isOpen, itemName, offers, obchody, verzeCen]);
+
   const [learnedProduct, setLearnedProduct] = React.useState<string | null>(
     null
   );
@@ -68,10 +102,21 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
     }
   }, [isOpen]);
 
-  if (!isOpen || offers.length === 0) return null;
+  if (!isOpen) return null;
 
-  const bestOffer = offers[0];
-  const otherOffers = offers.slice(1, 6); // Max 5 dalších
+  const bezAkce = !!item.obchodBezAkce && !!vybrany && !offers.some((o) => o.store === vybrany);
+  // Když se kupuje bez akce jinde, žádná nabídka není „ta hlavní".
+  const bestOffer = bezAkce ? undefined : offers[0];
+  const otherOffers = offers.slice(bestOffer ? 1 : 0, 6);
+  const chybi = dodatek.bezLetaku.filter((o) => obchody[o] !== 'ne');
+
+  const vymen = async (r: PriceResult) => {
+    const nazev = r.productName;
+    if (!nazev) return;
+    if (!confirm(`Vyměnit na seznamu „${itemName}“ za „${nazev}“ (${r.store})?`)) return;
+    onClose();
+    await vymenPolozku(item.id, nazev, r.store);
+  };
 
   // Potvrzení správného produktu — jen zpětná vazba.
   // Auto-učení aliasů je vypnuté (dělalo odpad); aliasy se spravují ručně v Nastavení.
@@ -92,7 +137,7 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
 
         <div className="price-modal-header">
           <span className="price-modal-icon">🏷️</span>
-          <h3>Nalezená akce</h3>
+          <h3>{offers.length > 0 ? 'Nalezená akce' : 'V letácích to teď není'}</h3>
         </div>
 
         <div className="price-modal-search-term">
@@ -102,7 +147,7 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
         {/* JINÝ VÝROBEK (převzato z Family-Dashboard, 29. 9. 2026) — přímo
             tahle položka v letácích není; ukazuje se podobný výrobek
             („vejce" → Vejce v aspiku) a okno to musí říct nahlas. */}
-        {bestOffer.jinyVyrobek && (
+        {bestOffer?.jinyVyrobek && (
           <div
             className="price-modal-jiny"
             role="note"
@@ -122,7 +167,28 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
           </div>
         )}
 
+        {bezAkce && (
+          <div className="cena-vybrano cena-vybrano-bez-akce">
+            <span>
+              📌 Koupit v obchodě <strong>{vybrany}</strong>, bez akce
+            </span>
+            <button
+              type="button"
+              className="cena-akce"
+              onClick={() => void vyberObchod(item.id, null)}
+            >
+              ↩ Zrušit
+            </button>
+          </div>
+        )}
+        {offers.length === 0 && (
+          <button type="button" className="cena-akce cena-akce-siroka" onClick={onHledatRucne}>
+            🔍 Hledat pod jiným názvem
+          </button>
+        )}
+
         {/* Nejlepší nabídka */}
+        {bestOffer && (
         <div
           className="price-modal-best"
           style={{
@@ -151,7 +217,7 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
           {vybrany === bestOffer.store && (
             <div className="cena-vybrano">
               <span>📌 Obchod vybraný ručně</span>
-              <button type="button" className="cena-akce" onClick={() => onVyberObchod(null)}>
+              <button type="button" className="cena-akce" onClick={() => void vyberObchod(item.id, null)}>
                 ↩ Zase nejvýhodnější
               </button>
             </div>
@@ -244,11 +310,12 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
             </div>
           )}
         </div>
+        )}
 
         {/* Další nabídky */}
         {otherOffers.length > 0 && (
           <div className="price-modal-others">
-            <div className="price-modal-others-title">Také v akci:</div>
+            <div className="price-modal-others-title">{bestOffer ? 'Také v akci:' : 'V akci je to v:'}</div>
             {otherOffers.map((offer) => {
               return (
                 <div
@@ -286,7 +353,7 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
                     <button
                       type="button"
                       className="cena-akce cena-koupit-tady"
-                      onClick={() => onVyberObchod(offer.store)}
+                      onClick={() => void vyberObchod(item.id, offer.store)}
                       aria-label={`Koupit v obchodě ${offer.store}`}
                     >
                       Koupit tady
@@ -301,7 +368,7 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
                       }}
                     >
                       {offer.validityText}
-                      {Math.abs(offer.priceNum - bestOffer.priceNum) < 0.006 && ' · stejná cena'}
+                      {bestOffer && Math.abs(offer.priceNum - bestOffer.priceNum) < 0.006 && ' · stejná cena'}
                     </div>
                   )}
                 </div>
@@ -315,6 +382,66 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
           <div className="price-modal-more-info">
             ... a {offers.length - 6} dalších variant
           </div>
+        )}
+
+        {offers.length > 0 && otherOffers.length === 0 && (
+          <p className="cena-poznamka">Jinde to v letácích, které sleduju, teď není.</p>
+        )}
+        {chybi.length > 0 && (
+          <p className="cena-poznamka cena-chybi">
+            ⚠️ {chybi.join(' a ')}: platný leták tu teď chybí, takže {chybi.length > 1 ? 'je' : 'ho'}{' '}
+            neporovnávám. Doplní se samo, jakmile dorazí další letáky.
+          </p>
+        )}
+
+        {dodatek.podobne.length > 0 && (
+          <div className="price-modal-others">
+            <div className="price-modal-others-title">Podobné jinde:</div>
+            {dodatek.podobne.map((r) => (
+              <div key={r.store} className="price-modal-other-item">
+                <div className="price-modal-other-main">
+                  <span className="price-modal-other-store">{r.store}</span>
+                  <span className="price-modal-other-price">{r.price}</span>
+                  <button
+                    type="button"
+                    className="cena-akce cena-koupit-tady"
+                    onClick={() => void vymen(r)}
+                    aria-label={`Vyměnit za ${r.productName} (${r.store})`}
+                  >
+                    Vyměnit
+                  </button>
+                </div>
+                <div className="cena-podobny">
+                  {r.productName} · {r.isFuture ? '⏳ ' : ''}
+                  {kdyPlatiText(r)}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Obchod i bez akce — „okurky stejně koupím v Albertu" */}
+        {jinyObchod ? (
+          <div className="cena-jiny-obchod">
+            <div>Kde to koupíš, i když to tam v akci není?</div>
+            <VyberObchodu
+              popis="Kde to koupit bez akce"
+              hodnota={bezAkce ? vybrany : null}
+              vynechat={offers.map((o) => o.store).filter((o) => OBCHODY_S_CENAMI.some((x) => x === o))}
+              onZmena={(o) => {
+                setJinyObchod(false);
+                void vyberObchod(item.id, o, true);
+              }}
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="cena-akce cena-akce-siroka"
+            onClick={() => setJinyObchod(true)}
+          >
+            🛒 Koupit jinde, i bez akce
+          </button>
         )}
 
         <details className="cena-obchody">

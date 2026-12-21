@@ -31,8 +31,11 @@ interface ShoppingListContextType {
   deleteItem: (itemId: string) => Promise<void>;
   clearCompleted: () => Promise<void>;
   getShareText: () => string;
-  /** Obchod vybraný u položky („Koupit tady"), `null` = nejvýhodnější. */
-  vyberObchod: (itemId: string, obchod: string | null) => Promise<void>;
+  /** Obchod vybraný u položky („Koupit tady"), `null` = nejvýhodnější.
+   *  `bezAkce` = koupit tam, i když to v letáku nemá. */
+  vyberObchod: (itemId: string, obchod: string | null, bezAkce?: boolean) => Promise<void>;
+  /** Vymění položku za podobný výrobek z jiného obchodu (změní i název). */
+  vymenPolozku: (itemId: string, text: string, obchod: string) => Promise<void>;
   /** Kam rodina chodí („raději" / „nechodíme"). */
   obchody: StavyObchodu;
   /** Hlídané položky a co z nich je teď v letácích; `null` = ceny nejsou. */
@@ -212,11 +215,22 @@ const toggleItem = useCallback(async (itemId: string) => {
     return `🛒 Nákupní seznam:\n\n${itemsList}\n\n📱 Odesláno z IoT Smart Home`;
   }, [items]);
 
-  const vyberObchod = useCallback(async (itemId: string, obchod: string | null) => {
+  const vyberObchod = useCallback(
+    async (itemId: string, obchod: string | null, bezAkce = false) => {
+      try {
+        await firestoreService.updateShoppingItem(itemId, { obchod, obchodBezAkce: bezAkce });
+      } catch {
+        alert('Obchod se nepodařilo uložit. Zkus to znovu.');
+      }
+    },
+    []
+  );
+
+  const vymenPolozku = useCallback(async (itemId: string, text: string, obchod: string) => {
     try {
-      await firestoreService.updateShoppingItem(itemId, { obchod });
+      await firestoreService.updateShoppingItem(itemId, { text, obchod, obchodBezAkce: false });
     } catch {
-      alert('Obchod se nepodařilo uložit. Zkus to znovu.');
+      alert('Položku se nepodařilo změnit. Zkus to znovu.');
     }
   }, []);
 
@@ -306,6 +320,7 @@ const toggleItem = useCallback(async (itemId: string) => {
     clearCompleted,
     getShareText,
     vyberObchod,
+    vymenPolozku,
     obchody,
     hlidane,
     stavyHlidanych,

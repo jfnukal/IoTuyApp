@@ -50,6 +50,7 @@ export const ObchodyRodiny: React.FC = () => {
       <p>
         „Raději" vyhraje, když stojí stejně. „Nechodíme" se ukáže, jen když to jinde
         v akci není, a do doporučení ani hlídání se nepočítá. Platí pro celou rodinu.
+        U Alberta se berou ceny z letáku hypermarketů, supermarkety mají jiný.
       </p>
     </div>
   );

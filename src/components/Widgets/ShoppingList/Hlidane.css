@@ -285,3 +285,59 @@
   font-size: 0.78rem;
   line-height: 1.4;
 }
+
+.cenovka-bez-akce {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  padding: 3px 9px;
+  border: 1px solid #c5cae9;
+  border-radius: 12px;
+  background: #e8eaf6;
+  color: #333;
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cena-vybrano-bez-akce {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #e8eaf6;
+}
+
+.cena-akce-siroka {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.cena-poznamka {
+  margin: 12px 0 0;
+  color: #595959;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.cena-chybi {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff3e0;
+  color: #4e342e;
+}
+
+.cena-poznamka + .price-modal-others {
+  margin-top: 14px;
+}
+
+.cena-podobny {
+  color: #595959;
+  font-size: 0.8rem;
+}
+
+.cena-jiny-obchod {
+  margin-top: 14px;
+  color: #333;
+  font-size: 0.85rem;
+}

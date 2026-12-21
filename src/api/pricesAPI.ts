@@ -35,6 +35,7 @@ import {
   type PriceResult,
 } from './priceMatching';
 
+import { obchodyBezLetaku, podobneJinde } from './podobne';
 import {
   letakJakoNabidka,
   porovnejLetak,
@@ -446,6 +447,20 @@ export const nactiNabidky = async (): Promise<PriceDeal[]> => {
     if (error instanceof CenyNedostupneError) throw error;
     throw new CenyNedostupneError(error);
   }
+};
+
+/** Co k ceně dodat: komu teď chybí platný leták a co podobného mají jinde. */
+export const dodatekKCene = async (
+  text: string,
+  nalezene: PriceResult[],
+  nechodime: string[]
+): Promise<{ bezLetaku: string[]; podobne: PriceResult[] }> => {
+  const nabidky = await nactiNabidky();
+  const dnes = dnesniDatum();
+  return {
+    bezLetaku: obchodyBezLetaku(nabidky, dnes),
+    podobne: podobneJinde(text, nalezene, nabidky, nechodime, dnes),
+  };
 };
 
 /** Je výrobek vyfocený z letáku někde v akci levněji? (viz `letakMatching.ts`) */

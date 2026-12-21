@@ -47,7 +47,10 @@ Scraper kupi.cz na Apify **nepíše do Firestore přímo** (do 8/2026 to dělal 
 - **Ceny z offline paměti se NEPODEPISUJÍ novou verzí** — tak se staré ceny zasekly až do příští dávky. Klíč prohlížeče obsahuje i čas razítka.
 - Stahují se jen platné nabídky (`validUntil >= dnes` + bez konce): 886 čtení místo 4 334, staré záznamy bez `expiresAt` už appku nestojí nic.
 - Fotka letáku bez data konce platí týden (`konecLetaku`), dřív visela napořád.
-- Zkouška `npm run test:hlidane` **31/31**. V FD tohle NENÍ.
+- **Detail ceny** (`PriceDetailModal`) se otevře i u položky BEZ akce (🔍). Dodatky počítá `src/api/podobne.ts`: komu chybí platný leták (< 20 nabídek; bez toho „jinde to není" lhalo) a „Podobné jinde" → „Vyměnit" změní text položky i obchod. „Koupit jinde, i bez akce" = `obchod` + `obchodBezAkce`; taková položka se do doporučení jinam nepočítá.
+- **Albert = jen leták HYPERmarketu** (rozhodnutí Jarka 25. 8.; Albert Krnov má na kupi.cz právě ten). Supermarket má jiné ceny — když uživatel ukáže na kupi.cz „Albert supermarket", není to chyba.
+- **Kdy kupi.cz letáky zveřejňuje**: v HTML letáku Kauflandu je `published` = den před začátkem platnosti, 0:00 (vytvořený o dva dny dřív). Dřív než den předem je proto většinou stáhnout nejde.
+- Zkouška `npm run test:hlidane` **37/37**. V FD tohle NENÍ.
 
 ## Fotka z letáku (📷 u nákupního seznamu, 30. 11. 2026)
 - `FotoLetaku.tsx` (tlačítko + okno) → `AI/services/cteniLetaku.ts` (fotka zmenšená a bez GPS → Gemini, klíč jako hlas) → `api/letakMatching.ts` (čistá logika: poznání obchodu, „levněji jinde"). Položka nese `letak` (`LetakInfo`), cenovku kreslí `Cenovka` v `LetakBadge.tsx`; po konci letáku zase běžný `PriceBadge`. Nic se nezapíše bez potvrzení.

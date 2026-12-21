@@ -17,6 +17,7 @@ const nacti = async (soubor) => {
 const H = await nacti('src/api/hlidane.ts');
 const O = await nacti('src/api/obchody.ts');
 const L = await nacti('src/api/letakMatching.ts');
+const P = await nacti('src/api/podobne.ts');
 const S = await nacti('functions/src/normalizacePotravin.ts');
 const F = createRequire(join(KOREN, 'functions', 'package.json'))('./lib/hlidaneLetaky.js');
 
@@ -98,7 +99,26 @@ zkus('text zprávy', F.textZpravy(stavy.slice(1)), {
   body: 'okurky 27,90 Kč (Albert, do 20. 12.) · máslo 24,90 Kč (Penny, od 21. 12.). Přidat na seznam?',
 });
 
-// 6) fotka letáku bez data nesmí viset napořád
+// 6) podobné jinde, chybějící leták, koupit bez akce
+const efko = [{ store: 'Billa', productName: 'Okurky delikates Efko' }];
+const vic = [...LETAKY,
+  nab('Penny', 'Okurky Machland', 29.9, '2026-12-16', '2026-12-20'),
+  nab('Penny', 'Okurka salátová - hadovka', 16.9, '2026-12-16', '2026-12-20'),
+  nab('Kaufland', 'Cibulky stříbřité Efko', 29.9, '2026-12-16', '2026-12-20'),
+];
+const podobne = (t, n, vynechat = []) => P.podobneJinde(t, n, vic, vynechat, DNES).map((r) => `${r.store} ${r.productName}`);
+zkus('podobné okurky: ne Cibulky Efko ani salátovka, Billa už je nalezená', podobne('okurky efko', efko), ['Albert Okurky Znojmia', 'Penny Okurky Machland', 'Lidl Okurky Cocktail Znojmia']);
+zkus('podobné: kam se nechodí, se nenabízí', podobne('okurky efko', efko, ['Albert']), ['Penny Okurky Machland', 'Lidl Okurky Cocktail Znojmia']);
+zkus('anglický rohlík není anglická slanina', P.podobneJinde('rohlík', [{ store: 'Lidl', productName: 'Anglický rohlík' }], [nab('Penny', 'Anglická slanina', 19.9, '2026-12-16', '2026-12-20')], [], DNES), []);
+const letak = (store, od, konec, n) => Array.from({ length: n }, (_, i) => nab(store, `Máslo ${i}`, 10, od, konec));
+zkus('chybí leták: prošlý, jen budoucí a pár zbytků', P.obchodyBezLetaku([
+  ...letak('Albert', '2026-12-10', '2026-12-18', 30), ...letak('Lidl', '2026-12-21', '2026-12-27', 30),
+  ...letak('Kaufland', '2026-12-16', '2026-12-20', 3), ...letak('Billa', '2026-12-16', '2026-12-24', 30),
+  ...letak('Penny', '2026-12-16', '2026-12-20', 30)], DNES), ['Albert', 'Kaufland', 'Lidl']);
+zkus('koupit bez akce: jinde se nepočítá', O.jenKamChodime(dve, {}, 'Penny', true), []);
+zkus('koupit bez akce: když tam akce přijde, platí', strucne(O.jenKamChodime(dve, {}, 'Albert', true)), ['Albert 27.9']);
+
+// 7) fotka letáku bez data nesmí viset napořád
 const fotka = (z) => ({ od: null, do: null, precteno: null, vybrano: null, ...z });
 zkus('bez data: týden od vyfocení platí', L.jeProslyLetak(fotka({ precteno: '2026-12-01' }), '2026-12-07'), false);
 zkus('bez data: pak už ne', L.jeProslyLetak(fotka({ precteno: '2026-12-01' }), '2026-12-08'), true);

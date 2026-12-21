@@ -5,15 +5,25 @@ import { OBCHODY_DALSI, OBCHODY_S_CENAMI } from '../../../api/letakMatching';
 
 interface VyberObchoduProps {
   hodnota: string | null;
+  popis?: string;
+  /** Obchody, které se nenabízejí. */
+  vynechat?: string[];
   onZmena: (obchod: string) => void;
 }
 
-export const VyberObchodu: React.FC<VyberObchoduProps> = ({ hodnota, onZmena }) => {
+export const VyberObchodu: React.FC<VyberObchoduProps> = ({
+  hodnota,
+  popis = 'Odkud je leták',
+  vynechat = [],
+  onZmena,
+}) => {
   const [vsechny, setVsechny] = useState(false);
   const dalsi = OBCHODY_DALSI.filter((o) => vsechny || o === hodnota);
   return (
-    <div className="letak-obchody" role="group" aria-label="Odkud je leták">
-      {[...OBCHODY_S_CENAMI, ...dalsi].map((o) => (
+    <div className="letak-obchody" role="group" aria-label={popis}>
+      {[...OBCHODY_S_CENAMI, ...dalsi]
+        .filter((o) => !vynechat.includes(o))
+        .map((o) => (
         <button
           key={o}
           type="button"

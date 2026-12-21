@@ -27,7 +27,7 @@ interface PriceBadgeProps {
 
 export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
   const itemName = item.text;
-  const { obchody, vyberObchod } = useShoppingList();
+  const { obchody } = useShoppingList();
   const [nalezene, setOffers] = useState<PriceResult[]>([]);
   /* Hledání řadí jen podle ceny; tady rozhodne, kam se chodí a co si člověk
      u položky vybral (`api/obchody.ts`). */
@@ -240,8 +240,9 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
     if (offers.length > 0) setIsModalOpen(true);
   };
 
-  const handleSearchClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
+  /** Z okna „v letácích to není" na ruční hledání. */
+  const handleHledatRucne = () => {
+    setIsModalOpen(false);
     setShowSearch(true);
     setSearchQuery('');
   };
@@ -309,6 +310,36 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
       }
       onSkip={handleRadsiPsat}
     />
+  );
+
+  const okno = (
+    <PriceDetailModal
+      isOpen={isModalOpen}
+      onClose={() => setIsModalOpen(false)}
+      item={item}
+      offers={offers}
+      onWrongProduct={handleWrongProduct}
+      onHledatRucne={handleHledatRucne}
+    />
+  );
+  const bezAkce =
+    !!item.obchodBezAkce && !!item.obchod && !offers.some((o) => o.store === item.obchod);
+  const cenovkaBezAkce = (
+    <>
+      <button
+        type="button"
+        className="cenovka-bez-akce"
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsModalOpen(true);
+        }}
+        title={`Koupit v obchodě ${item.obchod}, bez akce — klikni pro detail`}
+      >
+        📌 {item.obchod} · bez akce
+      </button>
+      {okno}
+      {oknoJinych}
+    </>
   );
 
   // Loading state
@@ -428,12 +459,16 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
     );
   }
 
-  // Nenalezeno - tlačítko pro ruční hledání
-  if (notFound) {
+  // Nenalezeno — okno s možnostmi (ruční hledání, obchod bez akce, podobné)
+  if (notFound && !bezAkce) {
     return (
+      <>
       <span
         className="price-badge price-badge-search"
-        onClick={handleSearchClick}
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsModalOpen(true);
+        }}
         style={{
           display: 'inline-flex',
           alignItems: 'center',
@@ -458,12 +493,18 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
           e.currentTarget.style.borderColor = '#aaa';
           e.currentTarget.style.color = '#666';
         }}
-        title="Klikni pro ruční vyhledání"
+        title="V letácích to teď není — klikni pro možnosti"
       >
         🔍
       </span>
+      {okno}
+      </>
     );
   }
+
+  /* KOUPÍ SE JINDE, I BEZ AKCE — obchod si vybral člověk; cizí akční cena by
+     u položky jen mátla. V okně pod cenovkou akce jinde zůstávají vidět. */
+  if (bezAkce && !loading) return cenovkaBezAkce;
 
   // Žádné nabídky a není notFound (např. krátký název)
   if (offers.length === 0) return null;
@@ -621,15 +662,7 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
         )}
       </span>
 
-      <PriceDetailModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        itemName={itemName}
-        offers={offers}
-        vybrany={item.obchod ?? null}
-        onVyberObchod={(o) => vyberObchod(item.id, o)}
-        onWrongProduct={handleWrongProduct}
-      />
+      {okno}
 
       {oknoJinych}
     </>

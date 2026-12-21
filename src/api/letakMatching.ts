@@ -457,7 +457,7 @@ export interface Porovnani {
   platnostVLetacich: { od: string | null; do: string | null } | null;
 }
 
-const naVysledek = (d: PriceDeal, dnes: string): PriceResult => ({
+export const naVysledek = (d: PriceDeal, dnes: string): PriceResult => ({
   store: d.store,
   price: cenaCesky(d.price),
   priceNum: d.price,

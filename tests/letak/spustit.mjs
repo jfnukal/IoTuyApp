@@ -151,7 +151,8 @@ zkus('přepnutí porovnání nemění', strucne(por({ vybrano: prepnuty.vybrano 
 const delsi = letak({ vybrano: { ...prepnuty.vybrano, do: '2026-12-20' } });
 zkus('leták skončil, volba běží', ['2026-12-09', '2026-12-21'].map((d) => L.jeProslyLetak(delsi, d)), [false, true]);
 zkus('skončený leták není nabídka', [L.letakJakoNabidka(delsi, '2026-12-09'), L.letakJakoNabidka(delsi, '2026-12-08')?.store], [null, 'Penny']);
-zkus('leták bez data neprošel', L.jeProslyLetak(letak({ do: null }), '2027-05-01'), false);
+// Od 21. 12. 2026: bez konce se počítá týden, dřív cena visela napořád
+zkus('leták bez konce platí týden od začátku', ['2026-12-08', '2026-12-09'].map((d) => L.jeProslyLetak(letak({ do: null }), d)), [false, true]);
 
 console.log(`\nCELKEM: ${ok} z ${ok + padlo} v pořádku, ${padlo} padlo\n`);
 process.exit(padlo ? 1 : 0);

@@ -4,12 +4,15 @@ import {
   analyzeShoppingList,
   type ShoppingAnalysis,
 } from '../../../api/shoppingAnalyzer';
-import { nabidkyKLetaku } from '../../../api/pricesAPI';
+import { findAllDeals, nabidkyKLetaku } from '../../../api/pricesAPI';
+import { jenKamChodime, type StavyObchodu } from '../../../api/obchody';
+import { useVerzeCen } from '../../../hooks/useVerzeCen';
 import { jeProslyLetak, type LetakInfo } from '../../../api/letakMatching';
 import { useDnes } from '../../../hooks/useDnes';
 
 interface ShoppingRecommendationProps {
-  items: Array<{ text: string; completed: boolean; letak?: LetakInfo }>;
+  items: Array<{ text: string; completed: boolean; letak?: LetakInfo | null; obchod?: string | null }>;
+  obchody: StavyObchodu;
 }
 
 // Barvy obchodů
@@ -23,6 +26,7 @@ const STORE_COLORS: Record<string, string> = {
 
 export const ShoppingRecommendation: React.FC<ShoppingRecommendationProps> = ({
   items,
+  obchody,
 }) => {
   const [analysis, setAnalysis] = useState<ShoppingAnalysis | null>(null);
   const [loading, setLoading] = useState(false);
@@ -32,6 +36,7 @@ export const ShoppingRecommendation: React.FC<ShoppingRecommendationProps> = ({
      spočítané večer by ráno dál tvrdilo „platí do <včera>", i když hledání
      prošlé akce už vyřazuje. */
   const den = useDnes();
+  const verzeCen = useVerzeCen();
 
   useEffect(() => {
     // Filtrujeme jen nekoupené položky a mapujeme na správný formát
@@ -53,10 +58,17 @@ export const ShoppingRecommendation: React.FC<ShoppingRecommendationProps> = ({
         return {
           name: item.text,
           completed: item.completed,
-          // Z fotky letáku: počítá se letáková cena a jen TENTÝŽ výrobek jinde
-          ...(letak && !jeProslyLetak(letak, den)
-            ? { nabidky: () => nabidkyKLetaku(letak) }
-            : {}),
+          /* Z fotky letáku: počítá se letáková cena a jen TENTÝŽ výrobek jinde.
+             Obchody, kam se nechodí, se do doporučení nepočítají a položka
+             s vybraným obchodem se počítá jen v něm. */
+          nabidky: async () =>
+            jenKamChodime(
+              await (letak && !jeProslyLetak(letak, den)
+                ? nabidkyKLetaku(letak)
+                : findAllDeals(item.text)),
+              obchody,
+              item.obchod
+            ),
         };
       });
       /* Když ceny nejdou načíst, doporučení se prostě neukáže — bez
@@ -79,7 +91,7 @@ export const ShoppingRecommendation: React.FC<ShoppingRecommendationProps> = ({
       isMounted = false;
       clearTimeout(timeoutId);
     };
-  }, [items, den]);
+  }, [items, obchody, den, verzeCen]);
 
   if (loading) {
     return (

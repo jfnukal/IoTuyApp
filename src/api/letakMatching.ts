@@ -73,6 +73,8 @@ export interface LetakInfo {
   podminka: string | null;
   od: string | null;
   do: string | null;
+  /** Den, kdy se leták vyfotil — když na fotce není vidět platnost. */
+  precteno?: string | null;
   /** Přepnuto na levnější obchod. Údaje z letáku zůstávají — jde to vrátit
    *  a po konci té akce se položka vrátí na leták sama (`platnaVolba`). */
   vybrano?: VybranaNabidka | null;
@@ -398,12 +400,26 @@ export const platnostTextem = (od: string | null, konec: string | null): string 
   return null;
 };
 
+/** Leták platí zpravidla týden. Bez data konce by cena z fotky na seznamu
+ *  visela napořád, proto se bere týden od začátku nebo od vyfocení. */
+export const konecLetaku = (l: Pick<LetakInfo, 'od' | 'do' | 'precteno'>): string | null => {
+  if (l.do !== null) return l.do;
+  const zacatek = l.od ?? l.precteno;
+  if (!zacatek) return null;
+  const d = new Date(`${zacatek}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 6);
+  return d.toISOString().slice(0, 10);
+};
+
 /** Leták z fotky už skončil (a ani přepnutá nabídka neběží) → položka se chová
  *  jako ručně napsaná. */
 export const jeProslyLetak = (
-  l: Pick<LetakInfo, 'do' | 'vybrano'>,
+  l: Pick<LetakInfo, 'od' | 'do' | 'precteno' | 'vybrano'>,
   dnes: string
-): boolean => l.do !== null && l.do < dnes && !platnaVolba(l, dnes);
+): boolean => {
+  const konec = konecLetaku(l);
+  return konec !== null && konec < dnes && !platnaVolba(l, dnes);
+};
 
 /** Obchod, na který je položka přepnutá — dokud jeho akce neskončí. */
 export const platnaVolba = (
@@ -536,7 +552,7 @@ export const porovnejLetak = (
 
 /** Nabídka z fotky ve tvaru běžné nabídky (cenovka, doporučení obchodu). */
 export const letakJakoNabidka = (l: LetakInfo, dnes: string): PriceResult | null =>
-  l.obchod && l.cena !== null && !(l.do !== null && l.do < dnes)
+  l.obchod && l.cena !== null && !jeProslyLetak({ ...l, vybrano: null }, dnes)
     ? {
         store: l.obchod,
         price: cenaCesky(l.cena),

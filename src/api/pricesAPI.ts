@@ -8,12 +8,25 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   getDocsFromCache,
+  getDocsFromServer,
+  onSnapshot,
+  query,
+  where,
+  type DocumentData,
+  type DocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { dnesniDatum } from '../hooks/useDnes';
-import { findCanonical, findCanonicalCelku, learnAlias as naucAlias } from './aliasesAPI';
+import {
+  clearAliasCache,
+  findCanonical,
+  findCanonicalCelku,
+  learnAlias as naucAlias,
+} from './aliasesAPI';
 import {
   hledejVNabidkach,
   nabidniDruhy,
@@ -66,8 +79,10 @@ const SEARCH_CACHE_DURATION = 10 * 60 * 1000; // 10 minut
 // s cenami — obojí se počítá z týchž dat, ale odpovídá na jinou otázku.
 const druhyCache = new Map<string, { druhy: Druh[]; timestamp: number }>();
 
-/** Kterou dávku cen už tenhle prohlížeč jednou stáhl. */
-const KLIC_VERZE = 'ceny-verze-davky';
+/** Kterou dávku cen už tenhle prohlížeč jednou stáhl. Číslo na konci zvýšit,
+ *  když se má celá rodina jednou stáhnout znovu (21. 12. 2026: uvolnilo to
+ *  prohlížeče, které měly staré ceny označené jako nové — viz `nactiDeals`). */
+const KLIC_VERZE = 'ceny-verze-davky-2';
 
 const precti = (k: string): string | null => {
   try {
@@ -112,6 +127,84 @@ const zapis = (k: string, v: string): void => {
    deset stažení po dvou tisících čteních. Teď čekají všechny na TOTÉŽ. */
 let probihaNacitani: Promise<PriceDeal[]> | null = null;
 
+/* ── ŽIVÉ CENY (21. 12. 2026) ─────────────────────────────────────────────
+   Stránka na tabletu bývá otevřená celý den, ale cenovka hledala jen při
+   zobrazení a o půlnoci. Dávka přijde v úterý a v sobotu v poledne — do rána
+   tedy visely ceny z minulého týdne a nešlo s tím nic udělat. Teď appka
+   poslouchá razítko dávky (jeden titěrný dokument), a když se změní, zahodí
+   staré ceny a všechny cenovky se přepočítají samy. */
+interface Razitko {
+  verze: string;
+  /** Kdy dávka přišla (ms), 0 = neznámo. */
+  kdy: number;
+}
+let razitkoCen: Razitko | null = null;
+let stazenoZeServeru = 0;
+let verze = 0;
+const posluchaci = new Set<() => void>();
+let odhlasRazitko: (() => void) | null = null;
+let cekaNaDavku: ReturnType<typeof setTimeout> | undefined;
+
+/** Scraper posílá dávku na dvakrát; počká se, až dorazí celá. */
+const KLID_PO_DAVCE = 60 * 1000;
+
+/* Do verze patří i ČAS: obě poloviny dávky mají totéž `verze`, takže kdo
+   stáhl ceny mezi nimi, tomu druhá polovina chyběla až do příští dávky. */
+const cteniRazitka = (d: DocumentSnapshot<DocumentData>): Razitko | null => {
+  const data = d.data();
+  if (typeof data?.verze !== 'string') return null;
+  const kdy = data.updatedAt?.toMillis?.() ?? 0;
+  return { verze: `${data.verze}|${kdy}`, kdy };
+};
+
+const ohlasNoveCeny = (): void => {
+  verze++;
+  posluchaci.forEach((f) => f());
+};
+
+export const verzeCen = (): number => verze;
+
+/** Ceny nejsou ze serveru (chybí síť) → za minutu to cenovky zkusí samy. */
+let cekaNaPokus: ReturnType<typeof setTimeout> | undefined;
+const zkusZaChvili = (): void => {
+  clearTimeout(cekaNaPokus);
+  cekaNaPokus = setTimeout(() => {
+    if (posluchaci.size === 0) return;
+    zapomenHledani();
+    ohlasNoveCeny();
+  }, 65 * 1000);
+};
+
+export const sledujCeny = (zmena: () => void): (() => void) => {
+  posluchaci.add(zmena);
+  odhlasRazitko ??= onSnapshot(
+    doc(db, 'priceIndex', 'aktualni'),
+    (snap) => {
+      const nove = snap.metadata.fromCache ? null : cteniRazitka(snap);
+      clearTimeout(cekaNaDavku);
+      if (!nove || !cachedDeals || nove.verze === razitkoCen?.verze) return;
+      cekaNaDavku = setTimeout(() => {
+        cachedDeals = null;
+        zapomenHledani();
+        ohlasNoveCeny();
+      }, KLID_PO_DAVCE);
+    },
+    (e) => console.warn('[PricesAPI] Nové letáky se nehlídají:', e)
+  );
+  return () => {
+    posluchaci.delete(zmena);
+    if (posluchaci.size > 0) return;
+    odhlasRazitko?.();
+    odhlasRazitko = null;
+    clearTimeout(cekaNaDavku);
+    clearTimeout(cekaNaPokus);
+  };
+};
+
+/** Kdy přišla dávka letáků, ze které appka právě ukazuje ceny. */
+export const cenyZeDne = (): Date | null =>
+  cachedDeals && razitkoCen?.kdy ? new Date(razitkoCen.kdy) : null;
+
 const loadDeals = (): Promise<PriceDeal[]> => {
   if (cachedDeals && Date.now() - cacheTimestamp < CACHE_DURATION) {
     return Promise.resolve(cachedDeals);
@@ -122,30 +215,42 @@ const loadDeals = (): Promise<PriceDeal[]> => {
   return probihaNacitani;
 };
 
+/* Jen nabídky, které ještě neskončily. V databázi leží i prošlé (server je
+   drží 3 dny a skoro dva tisíce jich nemá datum úklidu vůbec) a hledání je
+   stejně vyřadí — stahovat se nemusí. 21. 12. 2026: 886 čtení místo 4 334.
+   Nabídka bez konce platnosti zůstává, proto druhý dotaz. */
+const platneNabidky = () => {
+  const nabidky = collection(db, 'priceDeals');
+  return [
+    query(nabidky, where('validUntil', '>=', dnesniDatum())),
+    query(nabidky, where('validUntil', '==', null)),
+  ];
+};
+
+const zDokumentu = (casti: QuerySnapshot<DocumentData>[]): PriceDeal[] =>
+  casti.flatMap((s) => s.docs.map((d) => ({ id: d.id, ...d.data() }) as PriceDeal));
+
 const nactiDeals = async (): Promise<PriceDeal[]> => {
   const now = Date.now();
 
   // 1 čtení: jaká je nejnovější dávka cen?
-  let verzeNaServeru: string | null = null;
+  let naServeru: Razitko | null = null;
   try {
-    const razitko = await getDoc(doc(db, 'priceIndex', 'aktualni'));
-    verzeNaServeru = (razitko.data()?.verze as string | undefined) ?? null;
+    naServeru = cteniRazitka(await getDoc(doc(db, 'priceIndex', 'aktualni')));
   } catch {
     /* razítko není povinné — jede se dál po starém */
   }
 
-  const dealsRef = collection(db, 'priceDeals');
+  const dotazy = platneNabidky();
 
   // Verze sedí → ceny už v prohlížeči jsou. Na server se vůbec nesahá.
-  if (verzeNaServeru && verzeNaServeru === precti(KLIC_VERZE)) {
+  if (naServeru && naServeru.verze === precti(KLIC_VERZE)) {
     try {
-      const zPameti = await getDocsFromCache(dealsRef);
-      if (!zPameti.empty) {
-        cachedDeals = zPameti.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        })) as PriceDeal[];
+      const zPameti = zDokumentu(await Promise.all(dotazy.map((q) => getDocsFromCache(q))));
+      if (zPameti.length > 0) {
+        cachedDeals = zPameti;
         cacheTimestamp = now;
+        razitkoCen = naServeru;
         return cachedDeals;
       }
     } catch {
@@ -153,10 +258,11 @@ const nactiDeals = async (): Promise<PriceDeal[]> => {
     }
   }
 
-  let snapshot;
+  let casti: QuerySnapshot<DocumentData>[];
   try {
-    snapshot = await getDocs(dealsRef);
+    casti = await Promise.all(dotazy.map((q) => getDocs(q)));
   } catch (error) {
+    zkusZaChvili();
     /* Starší ceny z paměti jsou pořád pravda — ty se použijí. Bez nich
        je to VÝPADEK, ne „žádná akce". */
     if (cachedDeals) return cachedDeals;
@@ -164,17 +270,59 @@ const nactiDeals = async (): Promise<PriceDeal[]> => {
   }
   /* Bez internetu `getDocs` nespadne, ale vrátí jen to, co je v offline
      paměti — a ta může být prázdná. Prázdno „z paměti" není „žádné akce". */
-  if (snapshot.empty && snapshot.metadata?.fromCache) {
+  const nabidky = zDokumentu(casti);
+  const zPameti = casti.some((s) => s.metadata.fromCache);
+  if (zPameti) zkusZaChvili();
+  if (nabidky.length === 0 && zPameti) {
     if (cachedDeals) return cachedDeals;
     throw new CenyNedostupneError('offline, v paměti nic není');
   }
-  cachedDeals = snapshot.docs.map((d) => ({
-    id: d.id,
-    ...d.data(),
-  })) as PriceDeal[];
+  cachedDeals = nabidky;
+  /* ⚠️ STARÉ CENY SE NESMÍ OZNAČIT ZA NOVÉ (21. 12. 2026). Tablet po probuzení
+     stihne přečíst razítko, ale na ceny už síť nestačí a `getDocs` vrátí starou
+     dávku z offline paměti. Dřív se k ní zapsala NOVÁ verze — a appka si pak
+     myslela, že má čerstvé ceny, a znovu je nestáhla až do příští dávky.
+     Ceny z paměti se proto nepodepisují a za minutu se zkusí znovu. */
+  if (zPameti) {
+    cacheTimestamp = now - CACHE_DURATION + 60 * 1000;
+    razitkoCen = null;
+    return cachedDeals;
+  }
   cacheTimestamp = now;
-  if (verzeNaServeru) zapis(KLIC_VERZE, verzeNaServeru);
+  stazenoZeServeru = now;
+  razitkoCen = naServeru;
+  if (naServeru) zapis(KLIC_VERZE, naServeru.verze);
   return cachedDeals;
+};
+
+/** Do kdy po stažení ruční obnovení nestahuje totéž znovu. */
+const CERSTVE = 5 * 60 * 1000;
+
+/**
+ * „🔄 Aktualizovat" u ceny: ceny přímo ze serveru, ne z paměti, a všechny
+ * cenovky se přepočítají. Bez internetu vyhodí `CenyNedostupneError`
+ * a dosavadní ceny nechá.
+ */
+export const obnovCeny = async (): Promise<void> => {
+  try {
+    const naServeru = cteniRazitka(await getDocFromServer(doc(db, 'priceIndex', 'aktualni')));
+    const mamTytez =
+      cachedDeals !== null &&
+      naServeru?.verze === razitkoCen?.verze &&
+      Date.now() - stazenoZeServeru < CERSTVE;
+    if (!mamTytez) {
+      const nabidky = zDokumentu(await Promise.all(platneNabidky().map((q) => getDocsFromServer(q))));
+      cachedDeals = nabidky;
+      cacheTimestamp = stazenoZeServeru = Date.now();
+      razitkoCen = naServeru;
+      if (naServeru) zapis(KLIC_VERZE, naServeru.verze);
+    }
+  } catch (error) {
+    throw new CenyNedostupneError(error);
+  }
+  clearAliasCache(); // slovník mohl mezitím změnit někdo jiný z rodiny
+  zapomenHledani();
+  ohlasNoveCeny();
 };
 
 /** Klíč paměti hledání: tentýž dotaz v jiný DEN je jiné hledání

@@ -14,9 +14,13 @@ import {
   onSnapshot,
   serverTimestamp,
   where,
+  runTransaction,
+  deleteField,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
+import type { HlidanaPolozka } from '../api/hlidane';
+import type { StavObchodu, StavyObchodu } from '../api/obchody';
 import type {
   UserSettings,
   CalendarEventData,
@@ -647,6 +651,43 @@ class FirestoreService {
         console.error('❌ Chyba při poslechu nákupního seznamu:', error);
         callback(null);
       }
+    );
+  }
+
+  // ==================== HLÍDANÉ POLOŽKY A OBCHODY ====================
+
+  /** Hlídané položky (allFamily/nakupHlidane) — viz api/hlidane.ts */
+  subscribeToHlidane(callback: (polozky: HlidanaPolozka[]) => void): Unsubscribe {
+    return onSnapshot(
+      doc(db, 'allFamily', 'nakupHlidane'),
+      (snap) => callback((snap.data()?.polozky as HlidanaPolozka[] | undefined) ?? []),
+      (error) => console.error('❌ Chyba při poslechu hlídaných položek:', error)
+    );
+  }
+
+  /** Změna v transakci: dva členové rodiny si zápis navzájem nepřepíšou. */
+  async zmenHlidane(zmena: (polozky: HlidanaPolozka[]) => HlidanaPolozka[]): Promise<void> {
+    const ref = doc(db, 'allFamily', 'nakupHlidane');
+    await runTransaction(db, async (t) => {
+      const polozky = ((await t.get(ref)).data()?.polozky as HlidanaPolozka[] | undefined) ?? [];
+      t.set(ref, { polozky: zmena(polozky), updatedAt: Date.now() });
+    });
+  }
+
+  /** Kam rodina chodí nakupovat (allFamily/nakupObchody) — viz api/obchody.ts */
+  subscribeToObchody(callback: (stavy: StavyObchodu) => void): Unsubscribe {
+    return onSnapshot(
+      doc(db, 'allFamily', 'nakupObchody'),
+      (snap) => callback((snap.data()?.stavy as StavyObchodu | undefined) ?? {}),
+      (error) => console.error('❌ Chyba při poslechu obchodů:', error)
+    );
+  }
+
+  async nastavStavObchodu(obchod: string, stav: StavObchodu | null): Promise<void> {
+    await setDoc(
+      doc(db, 'allFamily', 'nakupObchody'),
+      { stavy: { [obchod]: stav ?? deleteField() } },
+      { merge: true }
     );
   }
 

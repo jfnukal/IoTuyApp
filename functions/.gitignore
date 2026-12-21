@@ -1,3 +1,5 @@
 lib/
 node_modules/
 *.log
+# kopie z ../src/api, dela ji kopiruj-sdilene.mjs pred prekladem
+src/sdilene/

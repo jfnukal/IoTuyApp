@@ -619,7 +619,9 @@ export interface ShoppingItem {
   completedByName?: string | null;
   completedAt?: number | null;
   /** Vyfoceno z papírového letáku — odkud a za kolik (viz api/letakMatching.ts) */
-  letak?: LetakInfo;
+  letak?: LetakInfo | null;
+  /** Obchod ručně vybraný u ceny („Koupit tady"); null = nejvýhodnější */
+  obchod?: string | null;
 }
 
 export interface ShoppingList {

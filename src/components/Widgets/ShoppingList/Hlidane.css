@@ -1,0 +1,287 @@
+/* Hlídané položky, výběr obchodu a obnovení cen. Okna stojí na .price-modal-*
+   z ShoppingListModal.css (bílé, tmavý text). */
+
+.hlidane-tlacitko {
+  position: relative;
+}
+
+.hlidane-pocet {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #c62828;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 18px;
+}
+
+@media (max-width: 768px) {
+  .shopping-widget-header .shopping-action-btn.hlidane {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: #6a4c93;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+    font-size: 1.5rem;
+  }
+}
+
+.hlidane-pruh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin-bottom: 10px;
+  padding: 6px 6px 6px 12px;
+  border: none;
+  border-radius: 10px;
+  background: #fff3c4;
+  color: #333;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hlidane-pruh-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hlidane-pruh-akce {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #2e7d32;
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ── okno ── */
+.hlidane-okno ul {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+}
+
+.hlidane-okno {
+  color: #333;
+}
+
+.hlidane-otazka {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff8d6;
+}
+
+.hlidane-nazev {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.hlidane-vyrobek,
+.hlidane-dalsi,
+.hlidane-stav,
+.hlidane-kdy {
+  color: #595959;
+  font-size: 0.8rem;
+}
+
+.hlidane-tlacitka {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.hlidane-tlacitka button,
+.hlidane-pridat button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #bdbdbd;
+  border-radius: 8px;
+  background: #fff;
+  color: #333;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.hlidane-tlacitka .ano,
+.hlidane-pridat button {
+  border-color: #2e7d32;
+  background: #2e7d32;
+  color: #fff;
+  font-weight: 600;
+}
+
+.hlidane-tlacitka .ano {
+  flex: 1;
+}
+
+.hlidane-okno button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.hlidane-pridat {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  margin-bottom: 14px;
+}
+
+.hlidane-pridat textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #9e9e9e;
+  border-radius: 8px;
+  background: #fff;
+  color: #333;
+  font: inherit;
+  font-size: 1rem;
+  resize: vertical;
+}
+
+.hlidane-seznam li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #eee;
+}
+
+.hlidane-seznam li button {
+  flex: 0 0 44px;
+  height: 44px;
+  border: none;
+  background: none;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.hlidane-prazdno {
+  color: #595959;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+/* ── detail ceny: jiný obchod, obnovení ── */
+.cena-akce {
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid #1976d2;
+  border-radius: 8px;
+  background: #fff;
+  color: #1565c0;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cena-akce:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.letak-okno > .cena-akce {
+  width: 100%;
+  margin-top: 14px;
+}
+
+.cena-obnovit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e0e0e0;
+  color: #595959;
+  font-size: 0.8rem;
+}
+
+.cena-obnovit .cena-akce {
+  flex: 0 0 auto;
+}
+
+.cena-vybrano {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: #333;
+  font-size: 0.82rem;
+}
+
+.price-modal-other-item {
+  position: relative;
+}
+
+.cena-koupit-tady {
+  margin-left: auto;
+}
+
+.cena-obchody {
+  margin-top: 14px;
+  color: #333;
+  font-size: 0.85rem;
+}
+
+.cena-obchody summary {
+  padding: 8px 0;
+  color: #1565c0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.obchody-radek {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 0;
+}
+
+.obchody-nazev {
+  flex: 0 0 72px;
+  color: #333;
+  font-weight: 600;
+}
+
+.obchody-radek button {
+  flex: 1 1 auto;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 1px solid #bdbdbd;
+  border-radius: 8px;
+  background: #fff;
+  color: #333;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.obchody-radek button.vybrano {
+  border-color: #1565c0;
+  background: #1565c0;
+  color: #fff;
+}
+
+.obchody-rodiny p {
+  margin: 8px 0 0;
+  color: #595959;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}

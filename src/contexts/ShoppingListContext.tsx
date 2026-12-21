@@ -1,16 +1,29 @@
 // src/contexts/ShoppingListContext.tsx
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
 import { firestoreService } from '../services/firestoreService';
 import { useAuth } from './AuthContext';
 import { normalizeText } from '../api/productDictionary';
 import type { LetakInfo } from '../api/letakMatching';
+import type { StavyObchodu } from '../api/obchody';
+import {
+  klicNabidky,
+  rozeberHlidane,
+  stavHlidanych,
+  type HlidanaPolozka,
+  type StavHlidane,
+} from '../api/hlidane';
+import { nactiNabidky } from '../api/pricesAPI';
+import { loadAliases } from '../api/aliasesAPI';
+import { dnesniDatum, useDnes } from '../hooks/useDnes';
+import { useVerzeCen } from '../hooks/useVerzeCen';
 import type { ShoppingItem, FamilyMember } from '../types';
 
 interface ShoppingListContextType {
   items: ShoppingItem[];
   loading: boolean;
   error: string | null;
-  addItem: (text: string) => Promise<void>;
+  /** Vrátí `true`, když se položka opravdu uložila. */
+  addItem: (text: string) => Promise<boolean>;
   /** Položka vyfocená z letáku. Když už na seznamu je, jen se k ní připíše
    *  leták. Chybu VYHODÍ — okno s fotkou nesmí říct „přidáno", když není. */
   pridejZLetaku: (text: string, letak: LetakInfo) => Promise<'pridano' | 'doplneno'>;
@@ -18,7 +31,34 @@ interface ShoppingListContextType {
   deleteItem: (itemId: string) => Promise<void>;
   clearCompleted: () => Promise<void>;
   getShareText: () => string;
+  /** Obchod vybraný u položky („Koupit tady"), `null` = nejvýhodnější. */
+  vyberObchod: (itemId: string, obchod: string | null) => Promise<void>;
+  /** Kam rodina chodí („raději" / „nechodíme"). */
+  obchody: StavyObchodu;
+  /** Hlídané položky a co z nich je teď v letácích; `null` = ceny nejsou. */
+  hlidane: HlidanaPolozka[];
+  stavyHlidanych: StavHlidane[] | null;
+  /** Hlídané věci, na které se má appka zeptat (nové v letáku, ne na seznamu). */
+  kNabidnuti: StavHlidane[];
+  /** Vrátí, co se opravdu přidalo (co už se hlídá, se přeskočí). */
+  pridejHlidane: (napsano: string) => Promise<string[]>;
+  odeberHlidanou: (id: string) => Promise<void>;
+  /** Odpověď na „je to v letáku": přidat na seznam, nebo teď ne. */
+  odpovezHlidane: (stav: StavHlidane, pridat: boolean) => Promise<void>;
 }
+
+/** Fotka letáku bez data: nejpozdější možné vyfocení je přidání položky. */
+const sDatemFotky = (i: ShoppingItem): ShoppingItem =>
+  i.letak && !i.letak.do && !i.letak.precteno
+    ? { ...i, letak: { ...i.letak, precteno: denZCasu(i.addedAt) } }
+    : i;
+
+const denZCasu = (ms: number): string => {
+  const d = new Date(ms);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+    .map((c) => String(c).padStart(2, '0'))
+    .join('-');
+};
 
 const ShoppingListContext = createContext<ShoppingListContextType | null>(null);
 
@@ -48,7 +88,7 @@ export const ShoppingListProvider: React.FC<ShoppingListProviderProps> = ({
     const unsubscribe = firestoreService.subscribeToShoppingList((list) => {
       if (list) {
         // Seřaď: nedokončené nahoře, pak podle času přidání
-        const sorted = [...list.items].sort((a, b) => {
+        const sorted = list.items.map(sDatemFotky).sort((a, b) => {
           if (a.completed !== b.completed) {
             return a.completed ? 1 : -1;
           }
@@ -67,7 +107,7 @@ export const ShoppingListProvider: React.FC<ShoppingListProviderProps> = ({
 
   // Přidání položky
   const addItem = useCallback(async (text: string) => {
-    if (!text.trim()) return;
+    if (!text.trim()) return false;
     
     try {
       await firestoreService.addShoppingItem({
@@ -76,17 +116,20 @@ export const ShoppingListProvider: React.FC<ShoppingListProviderProps> = ({
         addedByEmoji: currentMember?.emoji || '👤',
         addedByName: currentMember?.name || 'Někdo',
       });
+      return true;
     } catch (err) {
       console.error('Chyba při přidávání položky:', err);
       setError('Nepodařilo se přidat položku');
+      return false;
     }
   }, [currentMember]);
 
   const pridejZLetaku = useCallback(async (
     text: string,
-    letak: LetakInfo
+    zFotky: LetakInfo
   ): Promise<'pridano' | 'doplneno'> => {
     const nazev = text.trim();
+    const letak = { ...zFotky, precteno: dnesniDatum() };
     const uzJe = items.find(
       (i) => !i.completed && normalizeText(i.text) === normalizeText(nazev)
     );
@@ -169,6 +212,89 @@ const toggleItem = useCallback(async (itemId: string) => {
     return `🛒 Nákupní seznam:\n\n${itemsList}\n\n📱 Odesláno z IoT Smart Home`;
   }, [items]);
 
+  const vyberObchod = useCallback(async (itemId: string, obchod: string | null) => {
+    try {
+      await firestoreService.updateShoppingItem(itemId, { obchod });
+    } catch {
+      alert('Obchod se nepodařilo uložit. Zkus to znovu.');
+    }
+  }, []);
+
+  /* ── obchody a hlídané položky ─────────────────────────────────────── */
+  const [obchody, setObchody] = useState<StavyObchodu>({});
+  const [hlidane, setHlidane] = useState<HlidanaPolozka[]>([]);
+  const [stavyHlidanych, setStavyHlidanych] = useState<StavHlidane[] | null>(null);
+  const den = useDnes();
+  const verzeCen = useVerzeCen();
+
+  useEffect(() => {
+    const odhlasit = [
+      firestoreService.subscribeToObchody(setObchody),
+      firestoreService.subscribeToHlidane(setHlidane),
+    ];
+    return () => odhlasit.forEach((f) => f());
+  }, []);
+
+  useEffect(() => {
+    if (hlidane.length === 0) {
+      setStavyHlidanych([]);
+      return;
+    }
+    let zije = true;
+    Promise.all([nactiNabidky(), loadAliases()])
+      .then(([nabidky, naucene]) => {
+        if (zije) setStavyHlidanych(stavHlidanych(hlidane, nabidky, naucene, obchody, den));
+      })
+      .catch(() => {
+        if (zije) setStavyHlidanych(null);
+      });
+    return () => {
+      zije = false;
+    };
+  }, [hlidane, obchody, den, verzeCen]);
+
+  const kNabidnuti = useMemo(() => {
+    const naSeznamu = new Set(items.filter((i) => !i.completed).map((i) => normalizeText(i.text)));
+    return (stavyHlidanych ?? []).filter(
+      (s) => s.nove.length > 0 && !naSeznamu.has(normalizeText(s.polozka.text))
+    );
+  }, [stavyHlidanych, items]);
+
+  const pridejHlidane = useCallback(async (napsano: string): Promise<string[]> => {
+    let pridano: string[] = [];
+    await firestoreService.zmenHlidane((polozky) => {
+      pridano = rozeberHlidane(napsano, polozky.map((p) => p.text));
+      const ted = Date.now();
+      return [
+        ...polozky,
+        ...pridano.map((text, i) => ({
+          id: `h_${ted}_${i}_${Math.random().toString(36).slice(2, 8)}`,
+          text,
+          pridal: currentMember?.id || 'unknown',
+          pridalEmoji: currentMember?.emoji || '👤',
+          pridano: ted,
+        })),
+      ];
+    });
+    return pridano;
+  }, [currentMember]);
+
+  const odeberHlidanou = useCallback(
+    (id: string) => firestoreService.zmenHlidane((p) => p.filter((x) => x.id !== id)),
+    []
+  );
+
+  const odpovezHlidane = useCallback(async (stav: StavHlidane, pridat: boolean) => {
+    if (pridat && !(await addItem(stav.polozka.text))) {
+      throw new Error('Položku se nepodařilo přidat na seznam');
+    }
+    // Jen klíče dnešních nabídek — staré letáky se tím samy zapomenou.
+    const odbyto = stav.nabidky.map(klicNabidky);
+    await firestoreService.zmenHlidane((p) =>
+      p.map((x) => (x.id === stav.polozka.id ? { ...x, odbyto } : x))
+    );
+  }, [addItem]);
+
   const value: ShoppingListContextType = {
     items,
     loading,
@@ -179,6 +305,14 @@ const toggleItem = useCallback(async (itemId: string) => {
     deleteItem,
     clearCompleted,
     getShareText,
+    vyberObchod,
+    obchody,
+    hlidane,
+    stavyHlidanych,
+    kNabidnuti,
+    pridejHlidane,
+    odeberHlidanou,
+    odpovezHlidane,
   };
 
   return (

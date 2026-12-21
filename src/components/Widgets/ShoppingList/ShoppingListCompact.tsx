@@ -4,6 +4,7 @@ import { useShoppingList } from '../../../contexts/ShoppingListContext';
 import './ShoppingList.css';
 import { Cenovka } from './LetakBadge';
 import { FotoLetaku } from './FotoLetaku';
+import { HlidanePruh, HlidaneTlacitko } from './Hlidane';
 
 interface ShoppingListCompactProps {
   onOpenFull?: () => void;
@@ -71,6 +72,7 @@ if (loading) {
           )}
         </div>
         <div className="shopping-compact-akce">
+          <HlidaneTlacitko className="shopping-add-btn" />
           <FotoLetaku className="shopping-add-btn" />
           <button
             className="shopping-add-btn"
@@ -81,6 +83,8 @@ if (loading) {
           </button>
         </div>
       </div>
+
+      <HlidanePruh />
 
       {/* Rychlé přidání */}
       {isAdding && (

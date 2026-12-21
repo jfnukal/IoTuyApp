@@ -4,7 +4,7 @@
 // tady se jen ukazuje, co našlo. Srovnáno s Family-Dashboard 29. 9. 2026
 // (výběr druhu, „jiný výrobek", ostatní nálezy po „✕ Špatný", výpadek cen) —
 // bez placených tarifů a šablon, které tahle rodinná appka nemá.
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import {
   findAllDeals,
   findDruhy,
@@ -16,13 +16,25 @@ import {
 import PriceDetailModal from './PriceDetailModal';
 import DruhChooserModal from './DruhChooserModal';
 import { useDnes } from '../../../hooks/useDnes';
+import { useVerzeCen } from '../../../hooks/useVerzeCen';
+import { useShoppingList } from '../../../contexts/ShoppingListContext';
+import { seradObchody } from '../../../api/obchody';
+import type { ShoppingItem } from '../../../types';
 
 interface PriceBadgeProps {
-  itemName: string;
+  item: ShoppingItem;
 }
 
-export const PriceBadge: React.FC<PriceBadgeProps> = ({ itemName }) => {
-  const [offers, setOffers] = useState<PriceResult[]>([]);
+export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
+  const itemName = item.text;
+  const { obchody, vyberObchod } = useShoppingList();
+  const [nalezene, setOffers] = useState<PriceResult[]>([]);
+  /* Hledání řadí jen podle ceny; tady rozhodne, kam se chodí a co si člověk
+     u položky vybral (`api/obchody.ts`). */
+  const offers = useMemo(
+    () => seradObchody(nalezene, obchody, item.obchod),
+    [nalezene, obchody, item.obchod]
+  );
   const [loading, setLoading] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -45,6 +57,11 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ itemName }) => {
      ukazovala akci, která o půlnoci skončila (a „⏳" u té, která začala).
      `useDnes` se přepočítá každou minutu a hned po rozsvícení displeje. */
   const den = useDnes();
+  /* Nová dávka letáků nebo ruční „Aktualizovat" → hledat znovu. */
+  const verzeCen = useVerzeCen();
+  /** Pro kterou položku už cena na obrazovce je. Obnovení se pak dělá potichu:
+   *  s „..." by zmizelo i okno s detailem, ve kterém se zrovna kliklo. */
+  const nactenoPro = useRef<string | null>(null);
 
   /* JINÉ NALEZENÉ PRODUKTY — ukážou se po „✕ Špatný" místo prázdného pole.
      Dřív se nálezy zahodily a člověk musel název uhodnout, ačkoli appka
@@ -57,12 +74,14 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ itemName }) => {
     if (!itemName || itemName.length < 3) return;
 
     let isMounted = true;
+    const potichu = nactenoPro.current === itemName;
 
     const timeoutId = setTimeout(async () => {
-      setLoading(true);
-      setNotFound(false);
-      setNedostupne(false);
-      setJineNabidky([]); // nálezy k předchozímu názvu položky už neplatí
+      if (!potichu) {
+        setLoading(true);
+        setNotFound(false);
+        setJineNabidky([]); // nálezy k předchozímu názvu položky už neplatí
+      }
       /* Obojí najednou. Čte se to z TÝCHŽ načtených dat, takže druhý dotaz
          nestojí ani jedno čtení z databáze navíc — jen jiný pohled na ně. */
       try {
@@ -74,9 +93,12 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ itemName }) => {
           setOffers(results);
           setDruhy(volby);
           setNotFound(results.length === 0);
+          setNedostupne(false);
+          nactenoPro.current = itemName;
         }
       } catch {
         if (isMounted) {
+          nactenoPro.current = null;
           setOffers([]);
           setDruhy([]);
           setNedostupne(true);
@@ -84,13 +106,13 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ itemName }) => {
       } finally {
         if (isMounted) setLoading(false);
       }
-    }, 1000);
+    }, potichu ? 0 : 1000);
 
     return () => {
       isMounted = false;
       clearTimeout(timeoutId);
     };
-  }, [itemName, pokusCen, den]); // nový den = hledat znovu
+  }, [itemName, pokusCen, den, verzeCen]); // nový den nebo nové letáky = hledat znovu
 
   // Focus na input když se otevře
   useEffect(() => {
@@ -582,6 +604,7 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ itemName }) => {
         >
           {config.short}
         </span>
+        {item.obchod === bestOffer.store && <span aria-label="obchod vybraný ručně">📌</span>}
         {jenBudouci && <span aria-hidden="true">⏳</span>}
         {bestOffer.price}
         {/* Samotné přesýpací hodiny by na tabletu na zdi nikdo nerozluštil,
@@ -603,6 +626,8 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ itemName }) => {
         onClose={() => setIsModalOpen(false)}
         itemName={itemName}
         offers={offers}
+        vybrany={item.obchod ?? null}
+        onVyberObchod={(o) => vyberObchod(item.id, o)}
         onWrongProduct={handleWrongProduct}
       />
 

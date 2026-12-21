@@ -4,6 +4,7 @@ import { useShoppingList } from '../../../contexts/ShoppingListContext';
 import './ShoppingList.css';
 import { Cenovka } from './LetakBadge';
 import { FotoLetaku } from './FotoLetaku';
+import { HlidanePruh, HlidaneTlacitko } from './Hlidane';
 import { ShoppingRecommendation } from './ShoppingRecommendation';
 
 const ShoppingListWidget: React.FC = () => {
@@ -15,6 +16,7 @@ const ShoppingListWidget: React.FC = () => {
     deleteItem,
     clearCompleted,
     getShareText,
+    obchody,
   } = useShoppingList();
   const [newItemText, setNewItemText] = useState('');
   const [isAdding, setIsAdding] = useState(false);
@@ -90,6 +92,7 @@ const ShoppingListWidget: React.FC = () => {
           <span>Nákupní seznam</span>
         </div>
         <div className="shopping-widget-actions">
+          <HlidaneTlacitko className="shopping-action-btn hlidane" />
           <FotoLetaku className="shopping-action-btn foto" />
           <button
             className="shopping-action-btn add"
@@ -100,6 +103,8 @@ const ShoppingListWidget: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <HlidanePruh />
 
       {/* Rychlé přidání */}
       {isAdding && (
@@ -150,7 +155,7 @@ const ShoppingListWidget: React.FC = () => {
 
       {/* Doporučení obchodu */}
       {activeCount >= 2 && (
-        <ShoppingRecommendation items={items.map(i => ({ text: i.text, completed: i.completed, letak: i.letak }))} />
+        <ShoppingRecommendation items={items} obchody={obchody} />
       )}
 
       {/* Seznam položek */}

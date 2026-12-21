@@ -4,10 +4,9 @@ Vite + React + TypeScript + Firebase (projekt `iotuyapp`). Repo je **VEŘEJNÉ**
 
 ## Deploy (nic ručního přes Cloud Shell!)
 - **Web (hosting)**: `git push` → Netlify nasadí samo (~1–2 min). Ostrá adresa pro rodinu: **https://iottuyapp.netlify.app/** (`iotuyapp.web.app` je nepoužívaná Firebase kopie).
-- **Cloud Functions**: `firebase.json` NEMÁ predeploy hook, takže se musí ručně přeložit a pak nasadit s delším limitem na načtení kódu (jinak spadne na „Cannot determine backend specification. Timeout after 10000"):
+- **Cloud Functions**: překlad pustí nasazení samo (`firebase.json` → predeploy `npm run build`, ten napřed zkopíruje `src/api` do `functions/src/sdilene/`). Nasazovat JMENOVITĚ a s delším limitem na načtení kódu (jinak spadne na „Cannot determine backend specification. Timeout after 10000"):
   ```
-  cd functions && "C:/Program Files/nodejs/node.exe" node_modules/typescript/bin/tsc -p tsconfig.json && cd ..
-  FUNCTIONS_DISCOVERY_TIMEOUT=120 npx firebase-tools deploy --only functions --project iotuyapp
+  FUNCTIONS_DISCOVERY_TIMEOUT=120 npx firebase-tools deploy --only functions:<jméno> --project iotuyapp
   ```
   Log: `npx firebase-tools functions:log --project iotuyapp`.
 - **Python funkce `sync-strava-meals`** (`functions-python/`) do `firebase deploy` NEPATŘÍ — nasazuje se přes `gcloud`, viz její README.
@@ -39,6 +38,16 @@ Scraper kupi.cz na Apify **nepíše do Firestore přímo** (do 8/2026 to dělal 
 - Zkouška `npm run test:ceny`: **120/120** (stará logika před 29. 9. na téže sadě 41/50 — „vejce" vracelo Vejce v aspiku). Prošlá akce: 6 případů k 26. 8. + u KAŽDÉHO případu kontrola, že žádný výsledek není prošlý; kalibrace `CENY_SOUBOR=<stará verze>`: kód před 30. 9. propadne 8× (5× prošlá akce + 3× háčky), bez háčků 3×, vyřazení až z výsledků 3×, bez vyřazení ve výběru druhu 2×, „poslední den už neplatí" 7×. Půlnoc ověřena dočasnou stránkou (skutečná cenovka + doporučení nad falešnou databází, hodiny 29. 9. 23:59 → 0:00:26: nový kód přepne na Kaufland, paměť bez dne i starý kód dál „Billa … platí do 29. 9.").
 - Zkouška `npm run test:ceny-doporuceni` (tip „Doporučení: …", z FD, od 30. 9. 2026 se souhlasem Jarka): **10/10**; kalibrace `DOPORUCENI_SOUBOR=<starý shoppingAnalyzer.ts>` 6×, s `CENY_SOUBOR=<staré hledání>` navíc zopakuje doslova „V Billa ušetříš 13 Kč oproti Kaufland, platí do 29. 9.". **Kdo mění `shoppingAnalyzer.ts` nebo hledání, pouští obě zkoušky.** `test:ceny-obrazovka` tu NENÍ (v FD potřebuje ukázku `npm run demo` s falešnou databází a Playwright — tady nic z toho; 30. 9. Jarek chtěl jen zkoušku doporučení).
 - Nový serverový slovník platí až pro DALŠÍ dávku ze scraperu. Mezidobí (nový web, v databázi staré kategorie) je změřené: všech 50 hledání projde.
+
+## Hlídané položky, výběr obchodu, živé ceny (21. 12. 2026)
+- **⭐ Hlídané**: `allFamily/nakupHlidane` (seznam + `odbyto` = klíče nabídek, na které už člověk odpověděl; nový leták = nový klíč = ozve se znovu). Čistá logika `src/api/hlidane.ts`, UI `Hlidane.tsx` (pruh pod hlavičkou + okno). Hledá PŘÍSNĚJI než cenovka (všechna napsaná slova v názvu). Upozornění na telefon: funkce `hlidaneLetaky` (změna `priceIndex/aktualni` → 90 s klidu → jedna zpráva tomu, kdo věc přidal; co už se poslalo, je v `priceIndex/hlidaneOznameno`).
+- **`functions/src/sdilene/` = kopie z `src/api`** (`kopiruj-sdilene.mjs` v `prebuild`, není v gitu, needitovat). `hlidane.ts`, `obchody.ts`, `priceMatching.ts`, `productDictionary.ts` proto smí importovat jen sebe navzájem. Po jejich změně nasadit i `functions:hlidaneLetaky`.
+- **Obchody**: `allFamily/nakupObchody.stavy` (`rad`/`ne`), u položky `obchod` („Koupit tady", 📌). Pořadí dorovnává `src/api/obchody.ts` AŽ PO `hledejVNabidkach` (ten je 1:1 s FD a při stejné ceně nechával náhodné pořadí z databáze). Kdo ukazuje nabídky, volá `seradObchody`; kdo z nich počítá, `jenKamChodime`.
+- **Ceny se obnovují samy**: `pricesAPI.ts` poslouchá razítko dávky, po minutě klidu (dávka chodí na dvakrát) zahodí staré ceny a zvedne `verzeCen`. **Vše, co ukazuje letákové ceny, musí mít v závislostech `useVerzeCen()` i `useDnes()`.** Ruční `obnovCeny()` = tlačítko 🔄 v detailu.
+- **Ceny z offline paměti se NEPODEPISUJÍ novou verzí** — tak se staré ceny zasekly až do příští dávky. Klíč prohlížeče obsahuje i čas razítka.
+- Stahují se jen platné nabídky (`validUntil >= dnes` + bez konce): 886 čtení místo 4 334, staré záznamy bez `expiresAt` už appku nestojí nic.
+- Fotka letáku bez data konce platí týden (`konecLetaku`), dřív visela napořád.
+- Zkouška `npm run test:hlidane` **31/31**. V FD tohle NENÍ.
 
 ## Fotka z letáku (📷 u nákupního seznamu, 30. 11. 2026)
 - `FotoLetaku.tsx` (tlačítko + okno) → `AI/services/cteniLetaku.ts` (fotka zmenšená a bez GPS → Gemini, klíč jako hlas) → `api/letakMatching.ts` (čistá logika: poznání obchodu, „levněji jinde"). Položka nese `letak` (`LetakInfo`), cenovku kreslí `Cenovka` v `LetakBadge.tsx`; po konci letáku zase běžný `PriceBadge`. Nic se nezapíše bez potvrzení.

@@ -9,7 +9,8 @@ import {
   deleteDoc,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
-import { normalizeText, tokenize, isStopWord } from './productDictionary';
+import { normalizeText, isStopWord } from './productDictionary';
+import { kanonickeNazvy } from './hlidane';
 
 interface ProductAlias {
   id: string;
@@ -57,29 +58,11 @@ export const loadAliases = async (): Promise<ProductAlias[]> => {
 
 // Najde kanonický název pro alias (normalizovaně, bez stop-slov)
 export const findCanonical = async (searchTerm: string): Promise<string[]> => {
-  const aliases = await loadAliases();
-  const words = tokenize(searchTerm); // bez diakritiky, bez stop-slov
-
-  const canonicals: string[] = [];
-
   /* CELÁ POLOŽKA (29. 9. 2026). Volba ze seznamu po „✕ Špatný" se ukládá
      k celému názvu položky („sýr eidam" → vybraný produkt). Dokud se
      porovnávala jen jednotlivá slova, víceslovný alias se nikdy netrefil
      a appka si volbu „pamatovala" jen u jednoslovných položek. */
-  const cela = normalizeText(searchTerm);
-  const celaShoda = cela.includes(' ')
-    ? aliases.find((a) => normalizeText(a.alias) === cela)
-    : undefined;
-  if (celaShoda) canonicals.push(normalizeText(celaShoda.canonical));
-
-  for (const word of words) {
-    const match = aliases.find((a) => normalizeText(a.alias) === word);
-    if (match) {
-      canonicals.push(normalizeText(match.canonical));
-    }
-  }
-
-  return canonicals;
+  return kanonickeNazvy(searchTerm, await loadAliases());
 };
 
 /**

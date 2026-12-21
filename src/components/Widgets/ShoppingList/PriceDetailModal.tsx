@@ -6,13 +6,19 @@ import {
   zapomenHledani,
 } from '../../../api/pricesAPI';
 import { deleteAliasBySearch, clearAliasCache } from '../../../api/aliasesAPI';
+import { ObchodyRodiny } from './ObchodyRodiny';
+import { ObnovitCeny } from './ObnovitCeny';
 import './ShoppingListModal.css';
+import './Hlidane.css';
 
 interface PriceDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   itemName: string;
   offers: PriceResult[];
+  /** Obchod ručně vybraný u položky (i když ho teď v akci nemá). */
+  vybrany: string | null;
+  onVyberObchod: (obchod: string | null) => void;
   onWrongProduct?: () => void; // Callback pro "toto není správný produkt"
 }
 
@@ -21,6 +27,8 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
   onClose,
   itemName,
   offers,
+  vybrany,
+  onVyberObchod,
   onWrongProduct,
 }) => {
   const [learnedProduct, setLearnedProduct] = React.useState<string | null>(
@@ -140,6 +148,14 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
               {bestOffer.validityText?.split('–')[0]?.trim() || 'příště'}
             </div>
           )}
+          {vybrany === bestOffer.store && (
+            <div className="cena-vybrano">
+              <span>📌 Obchod vybraný ručně</span>
+              <button type="button" className="cena-akce" onClick={() => onVyberObchod(null)}>
+                ↩ Zase nejvýhodnější
+              </button>
+            </div>
+          )}
           <div className="price-modal-product-name">
             {bestOffer.productName || itemName}
           </div>
@@ -233,10 +249,10 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
         {otherOffers.length > 0 && (
           <div className="price-modal-others">
             <div className="price-modal-others-title">Také v akci:</div>
-            {otherOffers.map((offer, index) => {
+            {otherOffers.map((offer) => {
               return (
                 <div
-                  key={index}
+                  key={offer.store}
                   className="price-modal-other-item"
                   style={{
                     opacity: offer.isFuture ? 0.5 : 1,
@@ -267,6 +283,14 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
                         ⏳
                       </span>
                     )}
+                    <button
+                      type="button"
+                      className="cena-akce cena-koupit-tady"
+                      onClick={() => onVyberObchod(offer.store)}
+                      aria-label={`Koupit v obchodě ${offer.store}`}
+                    >
+                      Koupit tady
+                    </button>
                   </div>
                   {offer.validityText && (
                     <div
@@ -277,6 +301,7 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
                       }}
                     >
                       {offer.validityText}
+                      {Math.abs(offer.priceNum - bestOffer.priceNum) < 0.006 && ' · stejná cena'}
                     </div>
                   )}
                 </div>
@@ -291,6 +316,12 @@ const PriceDetailModal: React.FC<PriceDetailModalProps> = ({
             ... a {offers.length - 6} dalších variant
           </div>
         )}
+
+        <details className="cena-obchody">
+          <summary>🏪 Kam chodíme nakupovat</summary>
+          <ObchodyRodiny />
+        </details>
+        <ObnovitCeny />
       </div>
     </div>,
     document.body

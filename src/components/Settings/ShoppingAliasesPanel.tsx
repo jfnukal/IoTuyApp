@@ -11,6 +11,7 @@ import {
 import { db } from '../../config/firebase';
 import { clearAliasCache } from '../../api/aliasesAPI';
 import { clearPriceCache } from '../../api/pricesAPI';
+import { ObchodyRodiny } from '../Widgets/ShoppingList/ObchodyRodiny';
 
 interface Alias {
   id: string;
@@ -178,7 +179,12 @@ const ShoppingAliasesPanel: React.FC = () => {
 
   return (
     <div className="settings-section">
-      <h2>🛒 Nákupní seznam - Aliasy</h2>
+      <h2>🛒 Nákupní seznam</h2>
+
+      <div className="widget-group">
+        <h3>🏪 Kam chodíme nakupovat</h3>
+        <ObchodyRodiny />
+      </div>
 
       <div className="widget-group">
         <h3>🧠 Naučené aliasy</h3>

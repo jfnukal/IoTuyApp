@@ -7,15 +7,17 @@ import {
   type Porovnani,
 } from '../../../api/letakMatching';
 import { useDnes } from '../../../hooks/useDnes';
+import { useVerzeCen } from '../../../hooks/useVerzeCen';
 
 export type StavPorovnani =
   | { stav: 'pocitam' }
   | { stav: 'nedostupne' }
   | { stav: 'hotovo'; porovnani: Porovnani };
 
-/** Porovnání pro leták; počítá se znovu při změně údajů i o půlnoci. */
+/** Porovnání pro leták; počítá se znovu při změně údajů, o půlnoci a po nových letácích. */
 export function usePorovnani(letak: LetakInfo): StavPorovnani {
   const den = useDnes();
+  const verzeCen = useVerzeCen();
   const [vysledek, setVysledek] = useState<StavPorovnani>({ stav: 'pocitam' });
   // Přepnutí na jiný obchod porovnání nemění — počítá se vždycky proti letáku.
   const klic = JSON.stringify({ ...letak, vybrano: null });
@@ -36,7 +38,7 @@ export function usePorovnani(letak: LetakInfo): StavPorovnani {
       zije = false;
       clearTimeout(casovac);
     };
-  }, [klic, den]);
+  }, [klic, den, verzeCen]);
 
   return vysledek;
 }

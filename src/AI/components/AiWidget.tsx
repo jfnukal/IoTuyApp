@@ -12,6 +12,7 @@ const DISMISS_DELAY_MS = 6000;
 export const AiWidget: React.FC = () => {
   const {
     state,
+    ended,
     alwaysOn,
     transcript,
     response,
@@ -60,7 +61,7 @@ export const AiWidget: React.FC = () => {
       case 'listening':  return 'Poslouchám…';
       case 'processing': return 'Zpracovávám…';
       case 'speaking':   return 'Mluvím… (klikni pro přerušení)';
-      default:           return alwaysOn ? 'Spouštím…' : 'Klikni a mluv';
+      default:           return alwaysOn && !ended ? 'Spouštím…' : 'Klikni a mluv';
     }
   };
 
@@ -103,6 +104,11 @@ export const AiWidget: React.FC = () => {
       {/* Dormant wake-word hint (bez bubliny) */}
       {state === 'dormant' && !transcript && !response && !errorMsg && (
         <div className="ai-dormant-label">Řekni „Gemini…"</div>
+      )}
+
+      {/* Stálé poslouchání je zapnuté, ale spojení skončilo → „Gemini" teď neslyší */}
+      {state === 'off' && alwaysOn && ended && !transcript && !response && !errorMsg && (
+        <div className="ai-dormant-label">Klepni na kouli</div>
       )}
 
       {/* Hlavní ORB */}

@@ -212,14 +212,31 @@
 .ai-always-on-btn.active {
   background: rgba(139, 92, 246, 0.5);
   border-color: rgba(139, 92, 246, 0.8);
-  box-shadow: 0 0 12px rgba(139, 92, 246, 0.5);
   opacity: 1;
-  animation: mic-pulse 2s ease-in-out infinite alternate;
+  position: relative;
+}
+
+/* Pulzující záře = prolínání dvou hotových stínů. Animovat přímo box-shadow
+   znamenalo překreslovat ho při každém snímku, průhlednost zvládne grafika sama. */
+.ai-always-on-btn.active::before,
+.ai-always-on-btn.active::after {
+  content: '';
+  position: absolute;
+  inset: -1px; /* přes rámeček tlačítka */
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 0 8px rgba(139, 92, 246, 0.4);
+  animation: mic-pulse 2s ease-in-out infinite alternate-reverse;
+}
+
+.ai-always-on-btn.active::after {
+  box-shadow: 0 0 18px rgba(139, 92, 246, 0.7);
+  animation-direction: alternate;
 }
 
 @keyframes mic-pulse {
-  from { box-shadow: 0 0 8px rgba(139, 92, 246, 0.4); }
-  to   { box-shadow: 0 0 18px rgba(139, 92, 246, 0.7); }
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 /* ==================== LOG tlačítko ==================== */

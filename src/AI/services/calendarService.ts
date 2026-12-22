@@ -3,6 +3,7 @@
 
 import type { CalendarEventData, Nameday } from '../../types/index';
 import type { FamilyMember } from '../../types/index';
+import { casVeDni, getEventsForDate } from '../../utils/recurrenceUtils';
 
 // ==================== CACHE ====================
 
@@ -72,28 +73,29 @@ const parseDate = (input: string): Date => {
 export const getCalendarEvents = (daysAhead = 7, fromDateStr?: string): string => {
   const from = fromDateStr ? parseDate(fromDateStr) : new Date();
   from.setHours(0, 0, 0, 0);
-  const to = new Date(from);
-  to.setDate(to.getDate() + daysAhead);
-  to.setHours(23, 59, 59, 999);
 
-  const filtered = eventsCache.filter(ev => {
-    const d = new Date(ev.date);
-    return d >= from && d <= to;
-  });
+  // Den po dni, ať asistent zná i opakované události. Vícedenní se řekne jen první den.
+  const lines: string[] = [];
+  let vcera = new Set<string>();
+  for (let i = 0; i <= daysAhead; i++) {
+    const den = new Date(from);
+    den.setDate(from.getDate() + i);
+    const denne = getEventsForDate(eventsCache, den);
+    denne
+      .filter(ev => !vcera.has(ev.id))
+      .map(ev => ({ cas: casVeDni(ev, den), title: ev.title }))
+      .sort((a, b) => a.cas.localeCompare(b.cas))
+      .forEach(({ cas, title }) =>
+        lines.push(`${formatDateCz(den)}${cas ? ` v ${cas}` : ''}: ${title}`)
+      );
+    vcera = new Set(denne.map(ev => ev.id));
+  }
 
-  if (filtered.length === 0) {
+  if (lines.length === 0) {
     return daysAhead <= 1
       ? 'Dnes nemáte žádné události.'
       : `V příštích ${daysAhead} dnech nemáte žádné události.`;
   }
-
-  const lines = filtered
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-    .map(ev => {
-      const d = new Date(ev.date);
-      const time = ev.time ? ` v ${ev.time}` : '';
-      return `${formatDateCz(d)}${time}: ${ev.title}`;
-    });
 
   return lines.join('. ');
 };

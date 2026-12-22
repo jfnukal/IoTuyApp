@@ -65,7 +65,7 @@ export const toolsDefinition = [
             },
             date: {
               type: 'STRING',
-              description: 'Datum ve formátu YYYY-MM-DD. Dnešní datum je ' + new Date().toISOString().split('T')[0] + '. Zítřek si vypočítej sám.',
+              description: 'Datum ve formátu YYYY-MM-DD, nebo "today"/"tomorrow". Dnešní datum je v systémové instrukci.',
             },
             time: {
               type: 'STRING',

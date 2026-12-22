@@ -3,7 +3,7 @@
 // Stejné rozhraní jako useWakeWord, takže AiWidget.tsx vyžaduje minimální změny.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GeminiLiveService, isQuietHours, msUntilQuietHoursEnd } from '../services/geminiLiveService';
+import { GeminiLiveService, isQuietHours, loadGenAi, msUntilQuietHoursEnd } from '../services/geminiLiveService';
 import type { LiveState } from '../services/geminiLiveService';
 import { aiLog } from '../services/aiLogger';
 
@@ -55,6 +55,8 @@ export function useGeminiLive() {
   const [errorMsg, setErrorMsg] = useState('');
   // Zvýší se po konci tichých hodin → efekt níže proběhne znovu a spustí session
   const [quietEndTick, setQuietEndTick] = useState(0);
+  // true = služba skončila sama (spadlé spojení, nepovedený start) → čeká se na klepnutí
+  const [ended, setEnded] = useState(false);
 
   // Ref na instanci služby — přetrvává přes re-rendery
   const svcRef = useRef<GeminiLiveService | null>(null);
@@ -88,7 +90,20 @@ export function useGeminiLive() {
       svcRef.current = null;
       setState('off');
     },
+    onEnded: (reason?: string) => {
+      setEnded(true);
+      if (reason) setErrorMsg(`🔕 ${reason}`);
+      // Stálé poslouchání spadlo v tichých hodinách → efekt níže počká do 7:00 a spustí ho sám
+      if (!oneShotRef.current && isQuietHours()) setQuietEndTick(t => t + 1);
+    },
   }), []);
+
+  // Knihovnu stáhneme v klidu dopředu — první klepnutí na ni nečeká a stránka otevřená
+  // přes nasazení nové verze ji už má (starý soubor by na serveru nenašla).
+  useEffect(() => {
+    const t = setTimeout(() => { loadGenAi().catch(() => { /* zkusí se znovu při startu */ }); }, 10_000);
+    return () => clearTimeout(t);
+  }, []);
 
   // ─── Spustíme / zastavíme session podle alwaysOn ───
   useEffect(() => {
@@ -128,6 +143,7 @@ export function useGeminiLive() {
         // destroy() změnu stavu nehlásí → bez toho by koule zůstala třeba na 'dormant'
         setState('off');
       }
+      setEnded(false);
     };
   }, [alwaysOn, quietEndTick, makeCallbacks]);
 
@@ -150,12 +166,22 @@ export function useGeminiLive() {
   // ─── Manuální spuštění (klik na orb) ───
   const startListening = useCallback(() => {
     const svc = svcRef.current;
-    if (!svc) {
-      // Stálé poslouchání neběží (vypnuté nebo tiché hodiny) — spustíme jednorázovou session
-      aiLog('INFO', 'useGeminiLive: jednorázový start (stálé poslouchání neběží)');
+    if (!svc || svc.isEnded()) {
+      if (svc) {
+        // Služba skončila sama → nahradíme ji novou, stálá zůstane stálou a jednorázová jednorázovou
+        aiLog('INFO', 'useGeminiLive: nový start po skončeném spojení');
+        svc.destroy();
+        // V tichých hodinách jen jednorázově — stálé poslouchání v noci neběží a jeho nastavení se nemění
+        if (isQuietHours()) oneShotRef.current = true;
+        setEnded(false);
+        setErrorMsg('');
+      } else {
+        // Stálé poslouchání neběží (vypnuté nebo tiché hodiny) — spustíme jednorázovou session
+        aiLog('INFO', 'useGeminiLive: jednorázový start (stálé poslouchání neběží)');
+        oneShotRef.current = true;
+      }
       const newSvc = new GeminiLiveService(makeCallbacks());
       svcRef.current = newSvc;
-      oneShotRef.current = true;
       newSvc.start().then(() => {
         newSvc.activateManually();
       }).catch(e => aiLog('ERR', `Jednorázový start chyba: ${String(e)}`));
@@ -190,6 +216,7 @@ export function useGeminiLive() {
 
   return {
     state,
+    ended,
     alwaysOn,
     transcript,
     response,

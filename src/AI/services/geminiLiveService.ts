@@ -3,12 +3,15 @@
 // WebSocket streaming: mikrofon → PCM 16kHz → Gemini → PCM 24kHz → reproduktory
 // Wake word detection z inputTranscription, function calling, VAD.
 
-import { GoogleGenAI, Modality, EndSensitivity, StartSensitivity } from '@google/genai';
 import type { Session, LiveServerMessage } from '@google/genai';
 import { configService } from '../../services/configService';
 import { aiLog } from './aiLogger';
 import { executeFunction, SYSTEM_PROMPT } from './geminiApi';
 import { toolsDefinition } from '../tools';
+import { dnesniDatum } from '../../hooks/useDnes';
+
+// Knihovna je velká (~300 kB) a k zobrazení nástěnky potřeba není → stahuje se až zvlášť
+export const loadGenAi = () => import('@google/genai');
 
 // ==================== TYPY ====================
 
@@ -20,6 +23,7 @@ export interface GeminiLiveCallbacks {
   onResponse: (text: string) => void;         // přepis odpovědi modelu
   onError: (msg: string) => void;
   onAutoOff?: (reason: string) => void;        // auto-vypnutí po nečinnosti / tichých hodinách
+  onEnded?: (reason?: string) => void;         // spojení spadlo nebo se start nepovedl → služba je mrtvá
 }
 
 // ── Cost-control konfigurace ──────────────────────────────────────────────────
@@ -33,6 +37,16 @@ const DORMANT_AUTO_OFF_MINUTES = 25;
 const DORMANT_RMS_THRESHOLD_OPEN  = 0.025;  // nad touto hodnotou → posílej audio
 const DORMANT_RMS_THRESHOLD_CLOSE = 0.012;  // pod touto hodnotou po N chuncích → zastav
 const DORMANT_SILENCE_CHUNKS_GATE = 100;    // ~800ms ticha → gate zavřen
+// Ve stavu 'listening' se posílá všechno, i ticho → bez řeči se vrátíme do dormant.
+// Strop platí i když v místnosti pořád někdo mluví (televize).
+const LISTEN_IDLE_MS = 30_000;
+const LISTEN_MAX_MS = 120_000;
+// Po otázce asistenta („Na jaký den?") chvíli posloucháme odpověď i bez „Gemini"
+const FOLLOW_UP_IDLE_MS = 12_000;
+const FOLLOW_UP_MAX_MS = 30_000;
+const FOLLOW_UP_LIMIT = 2;                  // kolikrát po sobě, než je zase potřeba „Gemini"
+// Kousky přepisu s delší pauzou už nepatří k sobě
+const HEARD_GAP_MS = 5_000;
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Vrátí true pokud jsou aktuálně tiché hodiny */
@@ -183,6 +197,24 @@ export class GeminiLiveService {
   // ── Auto-off timer ──
   private _dormantTimer: ReturnType<typeof setTimeout> | null = null;
 
+  // ── Limit stavu 'listening' ──
+  private _listenTimer: ReturnType<typeof setTimeout> | null = null;
+  private _listenIdleMs = 0;
+  private _listenUntil = 0;
+
+  // ── Návrat do dormant po konci odpovědi ──
+  private _returnTimer: ReturnType<typeof setTimeout> | null = null;
+  private _followUps = 0;
+
+  private _ended = false;         // spojení spadlo / start se nepovedl → službu už nejde použít
+  private _turnOpen = false;      // model ještě nedokončil odpověď (nepřišel turnComplete)
+  private _cancelled = false;     // uživatel rozdělanou odpověď zrušil → její funkce neprovádět
+  private _interrupted = false;   // uživatel modelu skočil do řeči
+
+  // Přepis uživatele chodí po kouscích (i uprostřed slova) → skládáme je
+  private _heard = '';
+  private _heardAt = 0;
+
   // Průběžný přepis modelu
   private modelTranscriptBuf = '';
 
@@ -214,21 +246,23 @@ export class GeminiLiveService {
       }
       await this._startMic();
       if (this._startAborted()) return;
+      if (!this._wsOk) throw new Error('Spojení se během spouštění zavřelo.');
       this._setState('dormant');
       this._resetDormantTimer(); // spustíme auto-off odpočet
     } catch (e) {
       if (this._startAborted()) return;   // chyba jen kvůli zničení (třeba zavřený AudioContext)
       const msg = `Nepodařilo se spustit Live API: ${String(e)}`;
       aiLog('ERR', msg);
+      this._shutDown();
       this.callbacks.onError(msg);
-      this._setState('off');
+      this.callbacks.onEnded?.();
     }
   }
 
   /** Zastaví session a mikrofon */
   stop(): void {
     aiLog('INFO', 'GeminiLive: stop()');
-    this._clearDormantTimer();
+    this._clearTimers();
     this._closeMic();
     this._closeSession();
     this.player?.stop();
@@ -237,7 +271,11 @@ export class GeminiLiveService {
 
   /** Zruší aktuální odpověď (interrupt) */
   cancel(): void {
+    if (this.state === 'off') return;
     aiLog('INFO', 'GeminiLive: cancel()');
+    this._clearReturnTimer();
+    this._cancelled = this._turnOpen;
+    this._heard = '';
     this.player?.stop();
     this._setState('dormant');
     this.modelTranscriptBuf = '';
@@ -247,18 +285,35 @@ export class GeminiLiveService {
   activateManually(): void {
     if (this.state === 'dormant') {
       aiLog('INFO', 'GeminiLive: manuální aktivace');
-      this._setState('listening');
+      this._activate();
     }
+  }
+
+  /** true = spojení skončilo nebo se start nepovedl; je potřeba nová instance */
+  isEnded(): boolean {
+    return this._ended;
   }
 
   /** Zničí instanci (cleanup při unmount) */
   destroy(): void {
     this._destroyed = true;
-    this._clearDormantTimer();
+    this._release();
+  }
+
+  /** Pustí mikrofon, spojení, přehrávač i časovače */
+  private _release(): void {
+    this._clearTimers();
     this._closeMic();
     this._closeSession();
     this.player?.destroy();
     this.player = null;
+  }
+
+  /** Spojení spadlo nebo se start nepovedl → uklidit a přiznat, že služba neběží */
+  private _shutDown(): void {
+    this._ended = true;
+    this._release();
+    this._setState('off');
   }
 
   // ─────────────────────────────────────────────
@@ -269,7 +324,8 @@ export class GeminiLiveService {
   private _resetDormantTimer(): void {
     this._clearDormantTimer();
     this._dormantTimer = setTimeout(() => {
-      if (this._destroyed || this.state !== 'dormant') return;
+      if (this._destroyed || this.state === 'off') return;
+      if (this.state !== 'dormant') { this._resetDormantTimer(); return; }   // zrovna se mluví → zkusit později
       const mins = DORMANT_AUTO_OFF_MINUTES;
       aiLog('INFO', `GeminiLive: ${mins} min bez aktivace → auto-vypnutí`);
       this.callbacks.onAutoOff?.(`${mins} minut nečinnosti — Gemini se vypnul.`);
@@ -279,6 +335,51 @@ export class GeminiLiveService {
 
   private _clearDormantTimer(): void {
     if (this._dormantTimer) { clearTimeout(this._dormantTimer); this._dormantTimer = null; }
+  }
+
+  private _clearListenTimer(): void {
+    if (this._listenTimer) { clearTimeout(this._listenTimer); this._listenTimer = null; }
+  }
+
+  private _clearReturnTimer(): void {
+    if (this._returnTimer) { clearTimeout(this._returnTimer); this._returnTimer = null; }
+  }
+
+  private _clearTimers(): void {
+    this._clearDormantTimer();
+    this._clearListenTimer();
+    this._clearReturnTimer();
+  }
+
+  /** Uživatel asistenta oslovil („Gemini" nebo klepnutí na kouli) */
+  private _activate(): void {
+    this._clearReturnTimer();
+    this._resetDormantTimer(); // reset auto-off (uživatel je aktivní)
+    this._cancelled = false;
+    this._followUps = 0;
+    this._listen(LISTEN_IDLE_MS, LISTEN_MAX_MS);
+  }
+
+  /** Přejde do 'listening', ale jen na omezenou dobu */
+  private _listen(idleMs: number, maxMs: number): void {
+    this._silenceGated = false; // otevři gate pro aktivní konverzaci
+    this._silenceCount = 0;
+    this._listenIdleMs = idleMs;
+    this._listenUntil = Date.now() + maxMs;
+    this._setState('listening');
+    this._armListenTimer();
+  }
+
+  private _armListenTimer(): void {
+    this._clearListenTimer();
+    const ms = Math.max(0, Math.min(this._listenIdleMs, this._listenUntil - Date.now()));
+    this._listenTimer = setTimeout(() => {
+      if (this._destroyed || this.state !== 'listening') return;
+      aiLog('INFO', 'GeminiLive: nikdo nemluví → zpět do dormant');
+      this._heard = '';
+      this._setState('dormant');
+      this._resetDormantTimer();
+    }, ms);
   }
 
   /** RMS amplituda Int16Array — pro silence gate */
@@ -305,16 +406,34 @@ export class GeminiLiveService {
     if (this._destroyed) return;   // zničeno během načítání klíče → vůbec se nepřipojujeme
     if (!key) throw new Error('Chybí Gemini API klíč (Firestore: appConfig/apiKeys/gemini)');
 
+    const { GoogleGenAI, Modality, EndSensitivity, StartSensitivity } = await loadGenAi().catch(e => {
+      aiLog('ERR', `GeminiLive: knihovna se nenačetla: ${String(e)}`);
+      throw new Error('hlasová knihovna se nenačetla — zkontroluj internet nebo obnov stránku.');
+    });
+    if (this._destroyed) return;
+
     const ai = new GoogleGenAI({ apiKey: key });
 
     const voice = getVoice();
     aiLog('INFO', `GeminiLive: připojuji k modelu ${MODEL}, hlas: ${voice}`);
 
-    const session = await ai.live.connect({
+    // Dnešek do instrukce patří až tady: stránka běží na tabletu i přes půlnoc
+    const now = new Date().toLocaleString('cs-CZ', {
+      weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+    });
+    const systemText = `${LIVE_SYSTEM_PROMPT}
+AKTUÁLNÍ DATUM A ČAS: ${now} (dnes je ${dnesniDatum()}). Pro dnešek a zítřek předávej funkcím "today" a "tomorrow".
+`;
+
+    // connect() čeká jen na otevření; když se spojení nepovede, nevrátil by se nikdy
+    let failOpen: (e: Error) => void = () => {};
+    const openFailed = new Promise<never>((_, reject) => { failOpen = reject; });
+
+    const session = await Promise.race([openFailed, ai.live.connect({
       model: MODEL,
       config: {
         responseModalities: [Modality.AUDIO],   // Live API: jen AUDIO; přepis přes outputAudioTranscription
-        systemInstruction: { parts: [{ text: LIVE_SYSTEM_PROMPT }] },
+        systemInstruction: { parts: [{ text: systemText }] },
         tools: buildLiveTools() as any,
         speechConfig: {
           voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
@@ -352,12 +471,15 @@ export class GeminiLiveService {
             : '';
           aiLog('INFO', `GeminiLive: WS uzavřen (code=${e.code}, reason=${e.reason})${hint}`);
           this.session = null;   // explicitně nullujeme
+          failOpen(new Error('spojení se nepodařilo otevřít.'));   // po otevření už nic nedělá
+          // Během startu je stav ještě 'off' → tam uklidí a chybu ohlásí start()
           if (!this._destroyed && this.state !== 'off') {
-            this._setState('off');
+            this._shutDown();
+            this.callbacks.onEnded?.('Spojení s Gemini skončilo — klepni na kouli.');
           }
         },
       },
-    });
+    })]);
 
     if (this._destroyed) {
       // destroy() přišel během připojování a o session nevěděl → zavřeme ji sami
@@ -483,29 +605,32 @@ export class GeminiLiveService {
 
     // ── Přepis vstupu (co uživatel řekl) ──
     if (sc?.inputTranscription?.text) {
-      const text = sc.inputTranscription.text.trim();
-      if (text) {
-        aiLog('INFO', `Transcript: "${text}"`);
+      const piece = sc.inputTranscription.text;
+      if (piece.trim()) aiLog('INFO', `Transcript: "${piece.trim()}"`);
 
-        // Wake word detekce — jen v dormant stavu
-        if (this.state === 'dormant') {
-          if (this._containsWakeWord(text)) {
-            aiLog('INFO', `Wake word detekován: "${text}"`);
-            this._resetDormantTimer(); // reset auto-off (uživatel je aktivní)
-            this._silenceGated = false; // otevři gate pro aktivní konverzaci
-            this._silenceCount = 0;
-            this._setState('listening');
-            this.callbacks.onTranscript(text);
-          }
-          // Bez wake word v dormant — ignorujeme
-        } else {
-          this.callbacks.onTranscript(text);
-        }
+      if (Date.now() - this._heardAt > HEARD_GAP_MS) this._heard = '';
+      this._heardAt = Date.now();
+      this._heard = (this._heard + piece).slice(-300);
+
+      // Wake word detekce — v dormant stavu, těsně po konci odpovědi a po skočení do řeči
+      const canWake = this.state === 'dormant'
+        || (this.state !== 'off' && this._returnTimer !== null)
+        || (this.state === 'speaking' && this._interrupted);
+      if (canWake && this._containsWakeWord(this._heard)) {
+        aiLog('INFO', `Wake word detekován: "${this._fromWakeWord(this._heard)}"`);
+        this._activate();
+        this.callbacks.onTranscript(this._fromWakeWord(this._heard));
+      } else if (this.state !== 'dormant' && this.state !== 'off' && this._heard.trim()) {
+        if (this.state === 'listening') this._armListenTimer();
+        this.callbacks.onTranscript(this._fromWakeWord(this._heard));
       }
+      // Bez wake word v dormant — ignorujeme
+      if (sc.inputTranscription.finished) this._heard = '';
     }
 
     // ── Zvuk od modelu ──
     if (sc?.modelTurn?.parts) {
+      this._turnOpen = true;
       let hasAudio = false;
       for (const part of sc.modelTurn.parts) {
         const inlineData = (part as any).inlineData;
@@ -519,6 +644,7 @@ export class GeminiLiveService {
         }
       }
       if (hasAudio && this.state !== 'speaking') {
+        this._heard = '';   // předchozí věta je vyřízená; co přijde teď, je skočení do řeči
         this._setState('speaking');
       }
     }
@@ -526,6 +652,7 @@ export class GeminiLiveService {
     // ── Přepis výstupu (co model řekl) ──
     if (sc?.outputTranscription?.text) {
       const text = sc.outputTranscription.text;
+      this._turnOpen = true;
       this.modelTranscriptBuf += text;
       // Průběžně aktualizujeme response
       if (this.state === 'processing' || this.state === 'speaking') {
@@ -536,13 +663,29 @@ export class GeminiLiveService {
     // ── Konec turnu modelu ──
     if (sc?.turnComplete) {
       aiLog('INFO', 'GeminiLive: turnComplete');
+      const reply = this.modelTranscriptBuf;
+      // Skočil do řeči a už zase mluví k nám → konec staré odpovědi ho nesmí uspat
+      const keepListening = this._interrupted && this.state === 'listening';
+      if (!this._interrupted) this._heard = '';
+      this._turnOpen = false;
+      this._cancelled = false;
+      this._interrupted = false;
       if (this.modelTranscriptBuf) {
         this.callbacks.onResponse(this.modelTranscriptBuf);
         this.modelTranscriptBuf = '';
       }
       // Vrátíme se do dormant po krátkém zpoždění (aby se dohrál zvuk)
-      setTimeout(() => {
-        if (!this._destroyed && this.state !== 'off') {
+      this._clearReturnTimer();
+      if (!keepListening) this._returnTimer = setTimeout(() => {
+        this._returnTimer = null;
+        if (this._destroyed || this.state === 'off') return;
+        // Přepis odpovědi může dorazit až po turnComplete
+        const asked = /\?["“”\s]*$/.test(reply + this.modelTranscriptBuf);
+        this.modelTranscriptBuf = '';
+        if (asked && this.state === 'speaking' && this._followUps < FOLLOW_UP_LIMIT) {
+          this._followUps++;
+          this._listen(FOLLOW_UP_IDLE_MS, FOLLOW_UP_MAX_MS);
+        } else {
           this._setState('dormant');
         }
       }, 800);
@@ -553,6 +696,9 @@ export class GeminiLiveService {
       aiLog('INFO', 'GeminiLive: interrupted');
       this.player?.stop();
       this.modelTranscriptBuf = '';
+      this._cancelled = false;
+      this._interrupted = !sc.turnComplete;   // ve stejné zprávě s koncem už není co hlídat
+      if (this.state === 'speaking' && this._containsWakeWord(this._heard)) this._activate();
     }
 
     // ── Tool calls (function calling) ──
@@ -570,6 +716,22 @@ export class GeminiLiveService {
   ): Promise<void> {
     if (!this.session) return;
     aiLog('INFO', `GeminiLive: tool calls (${functionCalls.length}): ${functionCalls.map(f => f.name).join(', ')}`);
+    this._turnOpen = true;
+    if (this._cancelled) {
+      // Uživatel odpověď zrušil klepnutím → nic nezapisovat a nerozmluvit se znovu
+      aiLog('INFO', 'GeminiLive: tool calls neprovedeny — uživatel odpověď zrušil');
+      try {
+        this.session.sendToolResponse({
+          functionResponses: functionCalls.map(fc => ({
+            id: fc.id ?? '', name: fc.name ?? '', response: { error: 'Uživatel to zrušil, nic se neprovedlo.' },
+          })),
+        });
+      } catch (e) {
+        aiLog('ERR', `sendToolResponse chyba: ${String(e)}`);
+      }
+      return;
+    }
+    this._clearReturnTimer();
     this._setState('processing');
 
     const responses = await Promise.all(
@@ -609,11 +771,18 @@ export class GeminiLiveService {
     if (this.state === newState) return;
     aiLog('INFO', `GeminiLive: stav ${this.state} → ${newState}`);
     this.state = newState;
+    if (newState !== 'listening') this._clearListenTimer();
     this.callbacks.onStateChange(newState);
   }
 
   private _containsWakeWord(text: string): boolean {
     const lower = text.toLowerCase().replace(/[,!?.]/g, '').trim();
     return WAKE_PHRASES.some(phrase => lower.includes(phrase));
+  }
+
+  /** Text od posledního oslovení — co se mluvilo před ním, do bubliny nepatří */
+  private _fromWakeWord(text: string): string {
+    const at = Math.max(...['gemini', 'hegemi', 'džemini'].map(w => text.toLowerCase().lastIndexOf(w)));
+    return text.slice(Math.max(0, at)).trim();
   }
 }

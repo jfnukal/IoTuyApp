@@ -147,8 +147,8 @@ function trimHistory() {
 }
 
 // Modely zkoušíme postupně — Google starší verze vypíná pro nové API klíče
-// (viz červenec 2026: gemini-2.0-flash i 2.5-flash vrací 404).
-const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-3.1-flash', 'gemini-3-flash'];
+// (viz červenec 2026: gemini-2.0-flash i 2.5-flash vrací 404). Stejné pořadí jako cteniLetaku.ts.
+const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
 let workingModel: string | null = null;
 
 async function callGeminiApi(history: any[], tools?: any[]) {

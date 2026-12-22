@@ -6,7 +6,10 @@ service cloud.firestore {
     // Přístup k datům mají POUZE tyto Google účty.
     // Nový člen rodiny = přidat e-mail na řádek níže a nasadit pravidla.
     function isFamily() {
+      // email_verified: samotný e-mail v tokenu nestačí, kdyby se někdy zapnulo
+      // přihlášení heslem (účet na cizí adresu jde založit i bez její schránky).
       return request.auth != null
+        && request.auth.token.email_verified == true
         && request.auth.token.email in [
           'jarek.fuki@gmail.com',
           'jarda.fnukal@gmail.com',
@@ -29,16 +32,23 @@ service cloud.firestore {
       allow read, update, delete: if isOwner(userId);
     }
 
+    // Appka mění jen nastavení souhrnu a připomínek. Podle authUid se posílají
+    // upozornění, proto ho z prohlížeče přepsat nejde (nový člen = konzole).
     match /familyMembers/{memberId} {
-      allow read, write: if isFamily();
+      allow read: if isFamily();
+      allow update: if isFamily()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['daySummary', 'taskReminder']);
     }
 
     match /schedules/{scheduleId} {
       allow read, write: if isFamily();
     }
 
+    // Zapisuje jen funkce sync-strava-meals (Admin SDK)
     match /mealOrders/{docId} {
-      allow read, write: if isFamily();
+      allow read: if isFamily();
+      allow write: if false;
     }
 
     match /calendarEvents/{eventId} {

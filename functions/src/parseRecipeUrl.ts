@@ -5,6 +5,7 @@
 // firebase-functions v6+ má v kořeni API v2; staré `functions.region(...)` žije pod /v1.
 import * as functions from 'firebase-functions/v1';
 import * as admin from 'firebase-admin';
+import { stahniStranku } from './stahniStranku';
 
 // ── Typy ─────────────────────────────────────────────────────────
 
@@ -264,29 +265,38 @@ interface GeminiRecipe {
 }
 
 // Modely zkoušíme postupně — Google je průběžně vypíná pro nové klíče,
-// alias *-latest by měl mířit vždy na aktuální verzi.
-const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-3.1-flash', 'gemini-3-flash'];
+// alias *-latest by měl mířit vždy na aktuální verzi (stejně jako cteniLetaku.ts v appce).
+const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
 let workingModel: string | null = null;
 
 async function callGemini(key: string, body: unknown): Promise<Response | null> {
   const models = workingModel ? [workingModel, ...GEMINI_MODELS.filter(m => m !== workingModel)] : GEMINI_MODELS;
+  const konec = Date.now() + 40000; // celá funkce má 60 s i se stažením stránky
   for (const model of models) {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(25000),
-      },
-    );
+    const zbyva = konec - Date.now();
+    if (zbyva < 1000) break;
+    let res: Response;
+    try {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(Math.min(25000, zbyva)),
+        },
+      );
+    } catch (e) {
+      console.warn(`Gemini: model ${model} mlčí, zkouším další…`, e instanceof Error ? e.message : String(e));
+      continue;
+    }
     if (res.ok) {
       if (workingModel !== model) console.log(`Gemini: používám model ${model}`);
       workingModel = model;
       return res;
     }
-    if (res.status === 404) {
-      console.warn(`Gemini: model ${model} nedostupný (404), zkouším další…`);
+    if (res.status === 404 || res.status === 429 || res.status >= 500) {
+      console.warn(`Gemini: model ${model} nedostupný (${res.status}), zkouším další…`);
       continue;
     }
     console.error(`Gemini: HTTP ${res.status}`, await res.text().catch(() => ''));
@@ -356,12 +366,45 @@ ${pageText}`;
   }
 }
 
+// ── Jen pro rodinu ────────────────────────────────────────────────
+// Repo je veřejné a funkce platí Gemini, takže ji nesmí volat kdokoli. Kdo patří do
+// rodiny, rozhodnou pravidla Firestore: s tokenem volajícího se sáhne na dokument,
+// který smí číst jen rodina (stejně jako netlify/lib/familyAuth.cjs).
+const FAMILY_PROBE_URL =
+  'https://firestore.googleapis.com/v1/projects/iotuyapp/databases/(default)' +
+  '/documents/appSettings/main?mask.fieldPaths=overeniRodiny';
+
+async function overRodinu(context: functions.https.CallableContext): Promise<void> {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Nejdřív se přihlas.');
+  }
+  let status = context.auth.token.email_verified === true ? 0 : 403;
+  if (!status) {
+    try {
+      const res = await fetch(FAMILY_PROBE_URL, {
+        headers: { Authorization: context.rawRequest.headers.authorization || '' },
+        signal: AbortSignal.timeout(5000),
+      });
+      status = res.status;
+      await res.body?.cancel();
+    } catch (e) {
+      console.error('Ověření rodiny selhalo:', e instanceof Error ? e.message : String(e));
+    }
+  }
+  if (status === 200 || status === 404) return; // pravidla čtení pustila
+  if (status === 401 || status === 403) {
+    throw new functions.https.HttpsError('permission-denied', 'Tenhle účet nepatří do rodiny.');
+  }
+  throw new functions.https.HttpsError('unavailable', 'Přihlášení teď nejde ověřit, zkus to za chvíli.');
+}
+
 // ── Cloud Function ────────────────────────────────────────────────
 
 export const parseRecipeUrl = functions
   .region('europe-west1')
-  .runWith({ timeoutSeconds: 60, memory: '256MB' })
-  .https.onCall(async (data: { url: string }) => {
+  .runWith({ timeoutSeconds: 60, memory: '256MB', maxInstances: 2 })
+  .https.onCall(async (data: { url: string }, context) => {
+    await overRodinu(context);
     const { url } = data;
 
     if (!url || typeof url !== 'string' || !/^https?:\/\/.+/.test(url)) {
@@ -371,19 +414,13 @@ export const parseRecipeUrl = functions
     // ── Fetch HTML ──────────────────────────────────────────────
     let html: string;
     try {
-      const res = await fetch(url, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-            '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          Accept: 'text/html,application/xhtml+xml',
-          'Accept-Language': 'cs,en;q=0.9',
-        },
-        signal: AbortSignal.timeout(10000),
-        redirect: 'follow',
+      html = await stahniStranku(url, {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+          '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml',
+        'Accept-Language': 'cs,en;q=0.9',
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      html = await res.text();
     } catch (e: unknown) {
       throw new functions.https.HttpsError(
         'internal',

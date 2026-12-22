@@ -29,8 +29,12 @@ const cas = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 /** Čistá funkce: z dokumentů databáze to, co smí na plátno. Nesmyslný záznam se přeskočí. */
 export function sestavDoma(vzkazy: unknown[], nakup: unknown, mycka: unknown): Doma {
   const objekt = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
-  const polozky = (Array.isArray(objekt(nakup).items) ? (objekt(nakup).items as unknown[]) : [])
-    .map(objekt)
+  // Stejně jako appka (platnePolozky ve firestoreService.ts): smazané ven, u dvojí podoby platí poslední.
+  const smazane = objekt(objekt(nakup).smazane);
+  const vsechny = (Array.isArray(objekt(nakup).items) ? (objekt(nakup).items as unknown[]) : []).map(objekt);
+  const posledni = new Map(vsechny.map((p) => [p.id, p]));
+  const polozky = vsechny
+    .filter((p) => typeof p.id !== 'string' || (!(p.id in smazane) && posledni.get(p.id) === p))
     .filter((p) => p.completed !== true && kratky(p.text, 60))
     .sort((a, b) => cas(a.addedAt) - cas(b.addedAt));
   const m = objekt(mycka);

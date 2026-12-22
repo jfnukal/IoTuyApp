@@ -3,6 +3,16 @@
 // firebase-functions v6+ má v kořeni API v2; staré `functions.region(...)` žije pod /v1.
 import * as functions from 'firebase-functions/v1';
 import * as admin from 'firebase-admin';
+import { posliPush, zkusitZnovu } from './posliPush';
+import {
+  casUdalosti,
+  denVPraze,
+  klicOdeslani,
+  prijemci,
+  splatnePripominky,
+  zapisOdeslane,
+  type UdalostSPripominkou,
+} from './pripominky';
 export { parseRecipeUrl } from './parseRecipeUrl';
 export { daySummary } from './daySummary';
 export { taskReminders } from './taskReminders';
@@ -14,106 +24,15 @@ export { domaProjektor } from './domaProjektor';
 // ✅ Inicializace Firebase Admin SDK
 admin.initializeApp();
 
-// Offset zóny Europe/Prague vůči UTC v daném okamžiku (ms).
-// Řeší letní/zimní čas přesně — včetně přechodů poslední neděli v březnu a říjnu.
-function pragueOffsetMs(ts: number): number {
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Europe/Prague',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hour12: false,
-  });
-  const parts: Record<string, string> = {};
-  for (const p of dtf.formatToParts(new Date(ts))) parts[p.type] = p.value;
-  const asUtc = Date.UTC(
-    Number(parts.year), Number(parts.month) - 1, Number(parts.day),
-    Number(parts.hour) % 24, Number(parts.minute), Number(parts.second)
-  );
-  return asUtc - ts;
-}
-
-// Převede pražský lokální čas na UTC timestamp.
-function pragueTimeToUtc(
-  year: number, month: number, day: number,
-  hours: number, minutes: number
-): number {
-  const utcGuess = Date.UTC(year, month - 1, day, hours, minutes, 0, 0);
-  // druhá iterace zpřesňuje výsledek těsně kolem přechodu času
-  let ts = utcGuess - pragueOffsetMs(utcGuess);
-  ts = utcGuess - pragueOffsetMs(ts);
-  return ts;
-}
-
-function calculateReminderTime(
-  eventDate: string,
-  reminderValue: number,
-  reminderUnit: string,
-  eventTime?: string
-): number {
-  const [year, monthNum, day] = eventDate.split('-').map(Number);
-
-  let hours = 8;   // celodenní událost → připomínka se počítá od 8:00
-  let minutes = 0;
-  if (eventTime && typeof eventTime === 'string') {
-    [hours, minutes] = eventTime.split(':').map(Number);
-  }
-
-  const eventTimestamp = pragueTimeToUtc(year, monthNum, day, hours, minutes);
-
-  let reminderTime: number;
-
-  switch (reminderUnit) {
-    case 'ontime':
-      reminderTime = eventTimestamp;
-      break;
-    case 'minutes':
-      reminderTime = eventTimestamp - reminderValue * 60 * 1000;
-      break;
-    case 'hours':
-      reminderTime = eventTimestamp - reminderValue * 60 * 60 * 1000;
-      break;
-    case 'days':
-      reminderTime = eventTimestamp - reminderValue * 24 * 60 * 60 * 1000;
-      break;
-    case 'weeks':
-      reminderTime = eventTimestamp - reminderValue * 7 * 24 * 60 * 60 * 1000;
-      break;
-    default:
-      reminderTime = eventTimestamp;
-  }
-
-  return reminderTime;
-}
-
+/** Pošle připomínku jednomu člověku. Vrací false, když má smysl to za chvíli zkusit znovu. */
 async function sendPushNotification(
   db: admin.firestore.Firestore,
-  familyMemberId: string | undefined,
-  createdBy: string | undefined,
+  authUid: string,
   title: string,
-  body: string
-): Promise<void> {
+  body: string,
+  messageId: string
+): Promise<boolean> {
   try {
-    let authUid: string | null = null;
-
-    if (familyMemberId) {
-      const memberDoc = await db
-        .collection('familyMembers')
-        .doc(familyMemberId)
-        .get();
-      if (memberDoc.exists) {
-        authUid = memberDoc.data()?.authUid;
-      }
-    }
-
-    if (!authUid && createdBy) {
-      authUid = createdBy;
-    }
-
-    if (!authUid) {
-      console.warn('⚠️ Nelze určit authUid');
-      return;
-    }
-
     const userSettingsDoc = await db
       .collection('userSettings')
       .doc(authUid)
@@ -122,12 +41,11 @@ async function sendPushNotification(
 
     if (tokens.length === 0) {
       console.warn(`⚠️ Žádné FCM tokeny`);
-      return;
+      return true;
     }
 
     // DATA-ONLY zpráva — browser neukáže notifikaci automaticky,
     // ukáže ji pouze service worker onBackgroundMessage (→ žádné duplikáty)
-    const messageId = `reminder-${familyMemberId || createdBy}-${Date.now()}`;
     const messages = tokens.map((token: string) => ({
       data: {
         type: 'calendar_reminder',
@@ -139,13 +57,15 @@ async function sendPushNotification(
       token,
     }));
 
-    const response = await admin.messaging().sendEach(messages);
+    const response = await posliPush(authUid, messages);
 
     if (response.failureCount > 0) {
       console.warn(`⚠️ Selhalo: ${response.failureCount}`);
     }
+    return !zkusitZnovu(response);
   } catch (error) {
     console.error('❌ Chyba Push:', error);
+    return false;
   }
 }
 
@@ -162,52 +82,53 @@ export const checkReminders = functions
     const db = admin.firestore();
 
     try {
-      const eventsSnapshot = await db
-        .collection('calendarEvents')
-        .where('reminders', '!=', null)
-        .get();
+      // Připomínka nikdy není po události, takže z minulosti stačí opakované.
+      const events = db.collection('calendarEvents');
+      const [upcoming, recurring] = await Promise.all([
+        events.where('date', '>=', denVPraze(now - 24 * 60 * 60 * 1000)).get(),
+        events.where('recurring.frequency', '!=', null).get(),
+      ]);
+      const eventDocs = new Map([...upcoming.docs, ...recurring.docs].map((d) => [d.id, d]));
+      let authUids: Map<string, string> | null = null; // člen → účet, čte se až když je co poslat
 
       let sent = 0;
 
-      for (const eventDoc of eventsSnapshot.docs) {
-        const event = eventDoc.data();
-        const reminders = event.reminders || [];
-        const sentReminders = event.sentReminders || [];
+      for (const eventDoc of eventDocs.values()) {
+        // Jedna vadná událost nesmí připravit o připomínky všechny ostatní.
+        try {
+          const event = eventDoc.data() as UdalostSPripominkou;
+          let sentReminders = event.sentReminders || [];
 
-        for (const reminder of reminders) {
-          if (sentReminders.includes(reminder.id)) continue;
-
-          const reminderTime = calculateReminderTime(
-            event.date,
-            reminder.value,
-            reminder.unit,
-            event.time
-          );
-
-          const timeWindow = 5 * 60 * 1000;
-
-          if (now >= reminderTime && now < reminderTime + timeWindow) {
-
+          for (const reminder of splatnePripominky(event, eventDoc.updateTime.toMillis(), now)) {
             const title = `Připomínka: ${event.title}`;
-            const body = event.time
-              ? `${event.date} v ${event.time}`
-              : event.date;
+            const time = casUdalosti(event);
+            const body = time ? `${reminder.den} v ${time}` : reminder.den;
+            const messageId = `reminder-${eventDoc.id}-${reminder.id}-${reminder.kdy}`;
 
-            if (reminder.type === 'push' || reminder.type === 'both') {
-              await sendPushNotification(
-                db,
-                event.familyMemberId,
-                event.createdBy,
-                title,
-                body
+            if (!authUids) {
+              const members = await db.collection('familyMembers').get();
+              authUids = new Map(
+                members.docs.filter((d) => d.data().authUid).map((d) => [d.id, d.data().authUid])
               );
-              sent++;
             }
 
-            await eventDoc.ref.update({
-              sentReminders: admin.firestore.FieldValue.arrayUnion(reminder.id),
-            });
+            const done: string[] = [];
+            for (const authUid of prijemci(event, authUids)) {
+              const key = klicOdeslani(reminder, authUid);
+              if (sentReminders.includes(key)) continue;
+              if (await sendPushNotification(db, authUid, title, body, messageId)) {
+                done.push(key);
+                sent++;
+              }
+            }
+
+            if (done.length > 0) {
+              sentReminders = zapisOdeslane(sentReminders, reminder, done, now);
+              await eventDoc.ref.update({ sentReminders });
+            }
           }
+        } catch (error) {
+          console.error(`❌ Připomínka události ${eventDoc.id}:`, error);
         }
       }
 
@@ -293,8 +214,9 @@ export const onNewCalendarEvent = functions
         // Sestav notifikaci
         const title = '📅 Nová událost v kalendáři';
         // Přidej datum do textu notifikace
-        const eventDateStr = event.time
-          ? `${event.date} v ${event.time}`
+        const time = casUdalosti(event);
+        const eventDateStr = time
+          ? `${event.date} v ${time}`
           : event.date;
         const body = `${event.title} (${eventDateStr}) — přidal/a ${authorName}`;
 
@@ -315,7 +237,7 @@ export const onNewCalendarEvent = functions
         }));
 
         try {
-          const response = await admin.messaging().sendEach(messages);
+          const response = await posliPush(memberAuthUid, messages);
           sentCount += response.successCount;
           
           // Loguj jednotlivé chyby
@@ -411,7 +333,7 @@ export const onNewStickyNote = functions
       }));
 
       try {
-        const response = await admin.messaging().sendEach(messages);
+        const response = await posliPush(authUid, messages);
         console.log(`✅ Vzkaz pro "${targetName}": odesláno ${response.successCount}`);
       } catch (error) {
         console.error(`❌ Chyba push vzkazu pro "${targetName}":`, error);
@@ -467,38 +389,43 @@ export const sendPushOnNewMessage = functions
       const settingsDocs = await Promise.all(
         authUids.map((uid) => db.collection('userSettings').doc(uid).get())
       );
-      const allTokens: string[] = settingsDocs
-        .flatMap((d) => (d.exists ? d.data()?.fcmTokens || [] : []))
-        .filter((t: string) => !!t);
+      let successCount = 0;
+      let tokenCount = 0;
+      for (const settingsDoc of settingsDocs) {
+        const tokens: string[] = (settingsDoc.data()?.fcmTokens || []).filter((t: string) => !!t);
+        if (tokens.length === 0) continue;
+        tokenCount += tokens.length;
 
-      if (allTokens.length === 0) {
+        // DATA-ONLY zpráva — notifikaci zobrazí jen service worker,
+        // stabilní tag (messageId) brání duplikátům
+        const messages = tokens.map((token) => ({
+          data: {
+            type: 'family_message',
+            title: `💬 Nová zpráva od ${messageData.senderName}`,
+            body: String(messageData.message || ''),
+            messageId: context.params.messageId,
+            senderId: String(messageData.senderId || ''),
+            senderName: String(messageData.senderName || ''),
+            urgent: messageData.urgent ? 'true' : 'false',
+            timestamp: Date.now().toString(),
+          },
+          token,
+        }));
+
+        try {
+          successCount += (await posliPush(settingsDoc.id, messages)).successCount;
+        } catch (error) {
+          console.error('❌ Chyba push zprávy:', error);
+        }
+      }
+
+      if (tokenCount === 0) {
         console.log('Nenalezeny žádné FCM tokeny pro příjemce.');
         return null;
       }
-
-      // DATA-ONLY zpráva — notifikaci zobrazí jen service worker,
-      // stabilní tag (messageId) brání duplikátům
-      const messages = allTokens.map((token) => ({
-        data: {
-          type: 'family_message',
-          title: `💬 Nová zpráva od ${messageData.senderName}`,
-          body: String(messageData.message || ''),
-          messageId: context.params.messageId,
-          senderId: String(messageData.senderId || ''),
-          senderName: String(messageData.senderName || ''),
-          urgent: messageData.urgent ? 'true' : 'false',
-          timestamp: Date.now().toString(),
-        },
-        token,
-      }));
-
-      const response = await admin.messaging().sendEach(messages);
       console.log(
-        `✅ Zpráva ${context.params.messageId}: notifikace ${response.successCount}/${allTokens.length}`
+        `✅ Zpráva ${context.params.messageId}: notifikace ${successCount}/${tokenCount}`
       );
-      if (response.failureCount > 0) {
-        console.warn(`⚠️ Selhalo: ${response.failureCount}`);
-      }
       return null;
     }
   );

@@ -31,5 +31,12 @@ over('myčka', { naRade: 'Táta', naposledy: 'Máma', kdy: 1765999999000 }, d.my
 over('nic navíc ven nejde', true, !/TAJNE|Emoji|👩|completedBy|addedBy/.test(JSON.stringify(d)) && Object.keys(d).join() === 'vzkazy,nakup,mycka' && Object.keys(d.vzkazy[0]).join() === 'kdo,text,kdy');
 over('prázdná databáze', { vzkazy: [], nakup: { zbyva: 0, polozky: [] }, mycka: null }, sestavDoma([], undefined, undefined));
 over('nesmysly nespadnou', { vzkazy: [], nakup: { zbyva: 0, polozky: [] }, mycka: null }, sestavDoma([1, 'a', null, {}], { items: 'x' }, { nextPersonName: 7 }));
+const dvoji = { smazane: { s: 1 }, items: [
+  { id: 's', text: 'Smazané, co se vrátilo', addedAt: 1 },
+  { id: 'x', text: 'Stará podoba', addedAt: 2 }, { id: 'x', text: 'Nová podoba', addedAt: 2 },
+  { id: 'y', text: 'Mezitím koupené', addedAt: 3 }, { id: 'y', text: 'Mezitím koupené', addedAt: 3, completed: true },
+  { text: 'Bez ID', addedAt: 4 }, { text: 'Bez ID 2', addedAt: 5 },
+] };
+over('smazané se nevrací, u dvojí podoby platí poslední', { zbyva: 3, polozky: ['Nová podoba', 'Bez ID', 'Bez ID 2'] }, sestavDoma([], dvoji, null).nakup);
 console.log(`${ok} v pořádku, ${chyb} chyb`);
 process.exit(chyb ? 1 : 0);

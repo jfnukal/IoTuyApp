@@ -7,6 +7,7 @@
 // firebase-functions v6+ má v kořeni API v2; staré `functions.region(...)` žije pod /v1.
 import * as functions from 'firebase-functions/v1';
 import * as admin from 'firebase-admin';
+import { posliPush } from './posliPush';
 
 const MAX_INTERVAL_MS = 28 * 24 * 60 * 60 * 1000; // 4 týdny
 
@@ -109,7 +110,7 @@ export const taskReminders = functions
       }));
 
       try {
-        const response = await admin.messaging().sendEach(messages);
+        const response = await posliPush(member.authUid, messages);
         sent += response.successCount;
         if (response.failureCount > 0) {
           console.warn(`⚠️ Připomínka úkolů pro ${member.name}: selhalo ${response.failureCount}`);

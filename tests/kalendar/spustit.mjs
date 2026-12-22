@@ -53,4 +53,5 @@ over('nic navíc ven nejde', true, !/TAJNE|uid|doktor/.test(JSON.stringify(v)) &
 const otisk = createHash('sha256').update('zkusebni').digest('hex');
 over('klíč', [true, false, false, false], ['Bearer zkusebni', 'Bearer jiny', '', `Bearer ${otisk}`].map((h) => spravnyKlic(h, otisk)));
 console.log(`${ok} v pořádku, ${chyb} chyb`, '| svátek 17. 12.:', v[0].svatek.join(', '));
-process.exit(chyb ? 1 : 0);
+if (chyb) process.exit(1);
+await import('./pripominky.mjs');

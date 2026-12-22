@@ -76,6 +76,9 @@ zkus('smetana na vaření se najde', strucne(hledej('smetana na vaření')), ['L
 zkus('vejce: aspik se nehlásí', hledej('vejce'), []);
 zkus('stejný obchod, dnešní i příští leták', strucne(hledej('banány')), ['Penny 19.9', 'Penny 17.9']);
 zkus('naučený název', strucne(hledej('kyseláče', {}, [{ alias: 'kyseláče', canonical: 'okurky efko' }])), ['Billa 39.9']);
+for (const t of ['máslo 250g', '2x máslo']) zkus(`${t}: množství hledání nekazí`, strucne(hledej(t)), strucne(hledej('máslo')));
+zkus('pomlčka v názvu', strucne(H.nabidkyHlidane('coca-cola', [nab('Penny', 'Coca Cola', 29.9, '2026-12-16', '2026-12-20')], [], {}, DNES)), ['Penny 29.9']);
+zkus('naučený obecný název nepřebije konkrétní', strucne(hledej('okurky efko', {}, [{ alias: 'okurky', canonical: 'okurky znojmia' }])), ['Billa 39.9']);
 zkus('prošlé se nehlásí', strucne(hledej('okurky', {}, [], '2026-12-25')), ['Lidl 29.9']);
 
 // 3) odpověď platí jen pro tentýž leták
@@ -92,8 +95,14 @@ zkus('řádky, čárky, odrážky, opakování', H.rozeberHlidane('máslo, Okurk
 // 5) zpráva na telefon
 const vse = ['banány', 'okurky', 'máslo'].map((text, i) => ({ ...pol(), id: `p${i}`, text }));
 const stavy = H.stavHlidanych(vse, LETAKY, [], { Billa: 'ne' }, DNES);
+zkus('na seznamu: smazané a mezitím koupené se nepočítá', F.textyNaSeznamu({ smazane: { a: 1 }, items: [
+  { id: 'a', text: 'máslo', completed: false }, { id: 'b', text: 'káva', completed: false }, { id: 'b', text: 'káva', completed: true },
+  { id: 'c', text: 'mléko', completed: false }] }), ['mléko']);
+zkus('na seznamu: prázdná databáze nespadne', F.textyNaSeznamu(undefined), []);
 zkus('co je na seznamu, se neposílá', F.vyberKOznameni(stavy, {}, ['Banany']).map((s) => s.polozka.text), ['okurky', 'máslo']);
 zkus('co se už poslalo, se neposílá', F.vyberKOznameni(stavy, Object.fromEntries(stavy.map((s) => [s.polozka.id, s.nabidky.map(H.klicNabidky)])), []), []);
+const zapis = F.kZapsani(stavy, { p1: ['stary leták'] }, new Set(['p1']));
+zkus('co nikomu nedošlo, zůstává nové', F.vyberKOznameni(stavy, zapis, []).map((s) => s.polozka.id), ['p1']);
 zkus('text zprávy', F.textZpravy(stavy.slice(1)), {
   title: '⭐ Hlídané věci jsou v letáku',
   body: 'okurky 27,90 Kč (Albert, do 20. 12.) · máslo 24,90 Kč (Penny, od 21. 12.). Přidat na seznam?',

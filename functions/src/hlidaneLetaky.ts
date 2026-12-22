@@ -10,6 +10,7 @@
 // firebase-functions v6+ má v kořeni API v2; staré `functions.region(...)` žije pod /v1.
 import * as functions from 'firebase-functions/v1';
 import * as admin from 'firebase-admin';
+import { posliPush } from './posliPush';
 import {
   kdyPlatiText,
   klicNabidky,
@@ -28,6 +29,18 @@ const MAX_V_TEXTU = 4;
 
 export type Oznameno = Record<string, string[]>;
 
+/** Co je na nákupním seznamu, stejně jako v appce (platnePolozky ve firestoreService.ts):
+ *  smazané ne, u dvojí podoby položky platí poslední, koupené ne. */
+export function textyNaSeznamu(seznam: unknown): string[] {
+  const { items = [], smazane = {} } = (seznam ?? {}) as {
+    items?: Array<{ id: string; text: string; completed: boolean }>;
+    smazane?: Record<string, number>;
+  };
+  return [...new Map(items.filter((i) => !(i.id in smazane)).map((i) => [i.id, i])).values()]
+    .filter((i) => !i.completed)
+    .map((i) => i.text);
+}
+
 /** Co je nové a ještě se to neposlalo. Věci, které už na seznamu jsou, ne. */
 export function vyberKOznameni(
   stavy: StavHlidane[],
@@ -42,6 +55,17 @@ export function vyberKOznameni(
       return { ...s, nove: s.nove.filter((r) => !uz.has(klicNabidky(r))) };
     })
     .filter((s) => s.nove.length > 0);
+}
+
+/** Co se zapíše jako oznámené. Co nikomu nedošlo, zůstává nové pro příští dávku. */
+export function kZapsani(stavy: StavHlidane[], oznameno: Oznameno, nedoruceno: Set<string>): Oznameno {
+  return Object.fromEntries(
+    stavy.map((s) => {
+      const klice = s.nabidky.map(klicNabidky);
+      const uz = oznameno[s.polozka.id] ?? [];
+      return [s.polozka.id, nedoruceno.has(s.polozka.id) ? klice.filter((k) => uz.includes(k)) : klice];
+    })
+  );
 }
 
 export function textZpravy(stavy: StavHlidane[]): { title: string; body: string } {
@@ -97,20 +121,16 @@ export const hlidaneLetaky = functions
       (obchody.data()?.stavy ?? {}) as StavyObchodu,
       dnes
     );
-    const naSeznamu = ((seznam.data()?.items ?? []) as Array<{ text: string; completed: boolean }>)
-      .filter((i) => !i.completed)
-      .map((i) => i.text);
-    const nove = vyberKOznameni(
-      stavy,
-      (oznamenoDoc.data()?.polozky ?? {}) as Oznameno,
-      naSeznamu
-    );
+    const naSeznamu = textyNaSeznamu(seznam.data());
+    const oznameno = (oznamenoDoc.data()?.polozky ?? {}) as Oznameno;
+    const nove = vyberKOznameni(stavy, oznameno, naSeznamu);
 
     const podleClena = new Map<string, StavHlidane[]>();
     for (const s of nove) {
       podleClena.set(s.polozka.pridal, [...(podleClena.get(s.polozka.pridal) ?? []), s]);
     }
     let poslano = 0;
+    const nedoruceno = new Set(nove.map((s) => s.polozka.id));
     for (const [clen, jeho] of podleClena) {
       try {
         const authUid = (await db.collection('familyMembers').doc(clen).get()).data()?.authUid;
@@ -122,13 +142,12 @@ export const hlidaneLetaky = functions
         const data = {
           type: 'hlidane_letaky',
           ...textZpravy(jeho),
-          messageId: `hlidane-${clen}-${dnes}`,
+          messageId: `hlidane-${clen}-${cas.toMillis()}`,
           timestamp: Date.now().toString(),
         };
-        const vysledek = await admin
-          .messaging()
-          .sendEach(tokeny.map((token) => ({ data, token })));
+        const vysledek = await posliPush(authUid, tokeny.map((token) => ({ data, token })));
         poslano += vysledek.successCount;
+        if (vysledek.successCount > 0) for (const s of jeho) nedoruceno.delete(s.polozka.id);
       } catch (e) {
         console.error(`❌ Hlídané letáky pro ${clen}:`, e);
       }
@@ -136,7 +155,7 @@ export const hlidaneLetaky = functions
 
     // Jen dnešní nabídky — staré letáky se tím samy zapomenou.
     await oznamenoRef.set({
-      polozky: Object.fromEntries(stavy.map((s) => [s.polozka.id, s.nabidky.map(klicNabidky)])),
+      polozky: kZapsani(stavy, oznameno, nedoruceno),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
     console.log(`⭐ Hlídané: ${hlidane.length}, nově v letáku ${nove.length}, posláno ${poslano}`);

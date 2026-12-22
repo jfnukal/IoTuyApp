@@ -8,6 +8,9 @@
 import * as functions from 'firebase-functions/v1';
 import * as admin from 'firebase-admin';
 import { getNameDay } from 'namedays-cs';
+import type { Udalost } from './kalendarProjektor';
+import { posliPush } from './posliPush';
+import { zacatekVyskytu } from './pripominky';
 
 // Kolik minut po nastaveném čase ještě smíme souhrn poslat (tolerance výpadku scheduleru).
 const GRACE_MINUTES = 60;
@@ -64,6 +67,29 @@ function birthdayMMDD(birthday: string): string | null {
   return `${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
+/** Den označeného svátku MM-DD. Nový klíč je '0000-MM-DD', starší verze appky ukládaly
+ *  'YYYY-MM-DD' o den dřív. Stejné pravidlo má oznaceneSvatky.ts v appce. */
+export function denSvatku(klic: string): string {
+  if (klic.startsWith('0000-')) return klic.slice(5);
+  const d = new Date(`${klic}T00:00:00Z`);
+  if (isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(5, 10);
+}
+
+/** Je událost s narozeninami jen zápis narozenin člena, který dnes slaví (a v souhrnu už je)?
+ *  Jméno se hledá podle začátku slova kvůli skloňování. Když si nejsme jistí, událost
+ *  zůstane: zdvojená nevadí, chybějící oslava ano. */
+export function jsouToNarozeninyClena(nazev: unknown, jmena: string[]): boolean {
+  const bez = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const kmeny = jmena.map((j) => {
+    const jmeno = bez(j.trim().split(/\s+/)[0]).replace(/[aeiouy]$/, '');
+    return jmeno.length > 4 ? jmeno.slice(0, -1) : jmeno;
+  });
+  const slova = bez(String(nazev ?? '')).split(/[^a-z0-9]+/);
+  return kmeny.some((k) => k.length >= 2 && slova.some((s) => s.startsWith(k)));
+}
+
 function pluralUkol(n: number): string {
   if (n === 1) return 'úkol';
   if (n >= 2 && n <= 4) return 'úkoly';
@@ -111,13 +137,21 @@ export const daySummary = functions
       .map((m) => m.name as string)
       .filter(Boolean);
 
-    const eventsSnap = await db
-      .collection('calendarEvents')
-      .where('date', '==', now.dateStr)
-      .get();
-    const eventTitles = eventsSnap.docs
-      .map((d) => d.data())
+    // Dnešní, opakované a vícedenní, které dnes ještě trvají.
+    const eventsRef = db.collection('calendarEvents');
+    const eventsSnaps = await Promise.all([
+      eventsRef.where('date', '==', now.dateStr).get(),
+      eventsRef.where('recurring.frequency', '!=', null).get(),
+      eventsRef.where('endDate', '>=', now.dateStr).get(),
+    ]);
+    const eventsById = new Map(
+      eventsSnaps.flatMap((s) => s.docs).map((d) => [d.id, d.data() as Udalost])
+    );
+    const eventTitles = [...eventsById.values()]
       .filter((e) => e.type !== 'personal') // osobní události nejsou pro sdílený souhrn
+      // Narozeniny členů už v souhrnu jsou, rodina si je často zapíše i jako událost.
+      .filter((e) => e.type !== 'birthday' || !jsouToNarozeninyClena(e.title, birthdayNames))
+      .filter((e) => zacatekVyskytu(e, now.dateStr) !== null)
       .map((e) => e.title as string)
       .filter(Boolean);
 
@@ -135,7 +169,7 @@ export const daySummary = functions
       if (todaysNames.length > 0) {
         const prefSnap = await db.collection('namedayPreferences').doc(authUid).get();
         const marked: string[] = prefSnap.data()?.markedDates || [];
-        const markedMMDD = new Set(marked.map((d) => (d || '').slice(5))); // YYYY-MM-DD → MM-DD
+        const markedMMDD = new Set(marked.map((d) => denSvatku(d || '')));
         if (markedMMDD.has(now.mmdd)) {
           namedayPart = `Svátek: ${todaysNames.join(', ')}`;
         }
@@ -178,7 +212,7 @@ export const daySummary = functions
       }));
 
       try {
-        const response = await admin.messaging().sendEach(messages);
+        const response = await posliPush(authUid, messages);
         sent += response.successCount;
         if (response.failureCount > 0) {
           console.warn(`⚠️ Souhrn dne pro ${authUid}: selhalo ${response.failureCount}`);

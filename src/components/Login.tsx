@@ -1,23 +1,61 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import '../styles/login.css';
+
+/** Text k chybě přihlášení. Prázdný = člověk okno sám zavřel, nic se nestalo. */
+const textChyby = (kod: string): string => {
+  switch (kod) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+    case 'auth/user-cancelled':
+      return '';
+    case 'auth/popup-blocked':
+      return 'Prohlížeč zablokoval přihlašovací okno. Povol pro tuhle stránku vyskakovací okna a zkus to znovu.';
+    case 'auth/network-request-failed':
+      return 'Nejde se spojit s Googlem. Zkontroluj internet a zkus to znovu.';
+    case 'auth/unauthorized-domain':
+      return 'Na téhle adrese se přihlásit nejde. Otevři https://iottuyapp.netlify.app';
+    default:
+      return `Došlo k chybě při přihlašování přes Google.${kod ? ` (${kod})` : ''}`;
+  }
+};
 
 const Login: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // Nový pokus ruší předchozí — jeho pozdní konec už nesmí na obrazovku sáhnout
+  const pokusRef = useRef(0);
+
   const { loginWithGoogle } = useAuth();
 
+  // Aplikace na ploše iPhonu se o zavření přihlašovacího okna nedozví a tlačítko
+  // by zůstalo šedé. Chvíli po návratu na stránku ho proto zase povolíme.
+  useEffect(() => {
+    if (!loading) return;
+    let casovac: ReturnType<typeof setTimeout> | undefined;
+    const poNavratu = () => {
+      clearTimeout(casovac);
+      if (!document.hidden) casovac = setTimeout(() => setLoading(false), 10000);
+    };
+    document.addEventListener('visibilitychange', poNavratu);
+    return () => {
+      clearTimeout(casovac);
+      document.removeEventListener('visibilitychange', poNavratu);
+    };
+  }, [loading]);
+
   const handleGoogleLogin = async () => {
+    const pokus = ++pokusRef.current;
     setError('');
     setLoading(true);
     try {
       await loginWithGoogle();
     } catch (err: any) {
-      setError('Došlo k chybě při přihlašování přes Google.');
+      if (pokus === pokusRef.current) setError(textChyby(err?.code || ''));
       console.error('Google login error:', err);
     } finally {
-      setLoading(false);
+      if (pokus === pokusRef.current) setLoading(false);
     }
   };
 

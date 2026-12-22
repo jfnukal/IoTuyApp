@@ -17,7 +17,7 @@ import { RoomsProvider } from './contexts/RoomsContext';
 // 🆕 Komponenta pro načítání (Spinner)
 // Zobrazí se okamžitě, když uživatel klikne na stránku, která se teprve stahuje
 // Opravený PageLoader v App.tsx
-const PageLoader = () => (
+const PageLoader = ({ text = 'Načítám aplikaci...' }: { text?: string }) => (
   <div
     className="flex items-center justify-center w-full"
     style={{
@@ -41,8 +41,31 @@ const PageLoader = () => (
           fontFamily: 'sans-serif',
         }}
       >
-        Načítám aplikaci...
+        {text}
       </p>
+    </div>
+  </div>
+);
+
+// Účet, kterému server data nevydá (typicky omylem vybraný jiný Google účet).
+// Nikoho neodhlašuje samo — přístup se na pozadí zkouší dál (useFirestore).
+const BezPristupu = ({ email, logout }: { email: string; logout: () => void }) => (
+  <div className="login-container">
+    <div className="login-card">
+      <div className="login-header">
+        <h1 className="login-title">Tenhle účet sem nemá přístup</h1>
+        <p className="login-subtitle">
+          Přihlášený účet: <strong>{email}</strong>
+        </p>
+      </div>
+      <p className="login-subtitle" style={{ marginBottom: 24 }}>
+        Nástěnku vidí jen účty rodiny. Nejspíš se při přihlášení vybral jiný
+        Google účet, zkus to s tím rodinným. Pokud je účet správný, nech stránku
+        otevřenou: přístup se zkouší znovu sám.
+      </p>
+      <button type="button" className="google-btn" onClick={logout}>
+        Přihlásit se jiným účtem
+      </button>
     </div>
   </div>
 );
@@ -57,34 +80,15 @@ function App() {
   // VŠECHNY HOOKY MUSÍ BÝT NA ZAČÁTKU - PŘED JAKÝMKOLIV RETURN!
 
   // Auth hooks
-  const { currentUser } = useAuth();
+  const { currentUser, loading: authLoading, odhlasovani, logout } = useAuth();
 
   // Firestore hooks
-  const {
-    events: calendarEvents,
-    loading: firebaseLoading,
-    error: firebaseError,
-  } = useFirestore();
+  const { events: calendarEvents, pristupZamitnut } = useFirestore();
 
   const navigate = useNavigate();
   const location = useLocation();
 
   const [familyMemberId, setFamilyMemberId] = useState<string | null>(null);
-
-  // 🔐 Remote Config initialization
-  useEffect(() => {
-    const initRemoteConfig = async () => {
-      try {
-        const { remoteConfigService } = await import(
-          './services/remoteConfigService.ts'
-        );
-        await remoteConfigService.initialize();
-      } catch (error) {
-        console.error('❌ Chyba při inicializaci Remote Config:', error);
-      }
-    };
-    initRemoteConfig();
-  }, []);
 
   // Theme initialization
   useEffect(() => {
@@ -127,7 +131,12 @@ function App() {
       return;
     }
 
-    const loadFamilyMember = async () => {
+    // Po probuzení se dotaz nemusí povést (vrátí null i při výpadku) → zkusit znovu
+    const PRODLEVY = [5000, 20000, 60000];
+    let zruseno = false;
+    let casovac: ReturnType<typeof setTimeout> | undefined;
+
+    const loadFamilyMember = async (pokus: number) => {
       // Fallback ID (volitelně odstranit, pokud není potřeba)
       // setFamilyMemberId('dad');
 
@@ -135,8 +144,11 @@ function App() {
         const member = await firestoreService.getFamilyMemberByAuthUid(
           currentUser.uid
         );
+        if (zruseno) return;
         if (member) {
           setFamilyMemberId(member.id);
+        } else if (pokus < PRODLEVY.length) {
+          casovac = setTimeout(() => loadFamilyMember(pokus + 1), PRODLEVY[pokus]);
         } else {
           console.warn(
             `⚠️ Nepodařilo se najít family member pro UID ${currentUser.uid}`
@@ -147,8 +159,12 @@ function App() {
       }
     };
 
-    loadFamilyMember();
-  }, [currentUser, firebaseLoading]);
+    loadFamilyMember(0);
+    return () => {
+      zruseno = true;
+      clearTimeout(casovac);
+    };
+  }, [currentUser]);
 
   // ✅ BACK BUTTON HANDLER
   useEffect(() => {
@@ -171,34 +187,21 @@ function App() {
     return () => window.removeEventListener('popstate', handleBackButton);
   }, [navigate, location]);
 
+  if (odhlasovani) {
+    return <PageLoader text={odhlasovani} />;
+  }
+
+  // Firebase teprve ověřuje uložené přihlášení — to ještě není „odhlášeno"
+  if (authLoading) {
+    return <PageLoader />;
+  }
+
   if (!currentUser) {
     return <Login />;
   }
 
-  if (firebaseError) {
-    return (
-      <div className="app-layout">
-        <div className="modern-error-state">
-          <div className="error-animation">
-            <div className="error-icon">⚠️</div>
-            <div className="error-pulse"></div>
-          </div>
-          <h2 className="error-title">Něco se pokazilo</h2>
-          <p className="error-description">
-            Nepodařilo se načíst data: {firebaseError}
-          </p>
-          <div className="error-actions">
-            <button
-              onClick={() => window.location.reload()}
-              className="btn btn-modern btn-primary error-retry-btn"
-            >
-              <span className="btn-icon">↻</span>
-              Obnovit stránku
-            </button>
-          </div>
-        </div>
-      </div>
-    );
+  if (pristupZamitnut) {
+    return <BezPristupu email={currentUser.email} logout={logout} />;
   }
 
   return (

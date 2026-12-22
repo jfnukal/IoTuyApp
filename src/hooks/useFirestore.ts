@@ -1,122 +1,128 @@
 //src/hooks/useFirestore.ts
 
 import { useEffect, useState } from 'react';
+import { doc, getDoc } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
+import { auth, db } from '../config/firebase';
 import { firestoreService } from '../services/firestoreService';
-import { deviceService } from '../services/deviceService';
-import type {
-  TuyaDevice,
-  UserSettings,
-  FamilyMember,
-  CalendarEventData,
-} from '../types/index';
+import { bezpecnyReload } from '../utils/bezpecnyReload';
+import type { CalendarEventData } from '../types/index';
+
+/** Účet, kterému už server na tomhle zařízení data vydal, tedy člen rodiny. */
+const KLIC_PRISTUPU = 'pristup-overen';
+
+const maOverenyPristup = (uid: string): boolean => {
+  try {
+    return localStorage.getItem(KLIC_PRISTUPU) === uid;
+  } catch {
+    return false;
+  }
+};
+
+const zapamatujPristup = (uid: string): void => {
+  try {
+    localStorage.setItem(KLIC_PRISTUPU, uid);
+  } catch {
+    /* úložiště nemusí být dostupné */
+  }
+};
+
+/** true = server data vydal, false = odmítl, null = neví se (výpadek, offline). */
+const smiCist = async (uid: string): Promise<boolean | null> => {
+  try {
+    const snap = await getDoc(doc(db, 'userSettings', uid));
+    return snap.metadata.fromCache ? null : true;
+  } catch (err: any) {
+    return err?.code === 'permission-denied' ? false : null;
+  }
+};
 
 export const useFirestore = () => {
   const { currentUser } = useAuth();
-  const [devices, setDevices] = useState<TuyaDevice[]>([]);
-  const [userSettings, setUserSettings] = useState<UserSettings | null>(null);
-  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
   const [events, setEvents] = useState<CalendarEventData[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [pristupZamitnut, setPristupZamitnut] = useState(false);
 
+  // Kalendář — nečeká na nic dalšího, z offline paměti je hned
   useEffect(() => {
     if (!currentUser) {
-      setDevices([]);
-      setUserSettings(null);
-      setFamilyMembers([]);
       setEvents([]);
       setLoading(false);
       return;
     }
 
-    let devicesUnsubscribe: (() => void) | null = null;
-    let familyUnsubscribe: (() => void) | null = null;
+    let zruseno = false;
     let eventsUnsubscribe: (() => void) | null = null;
+    setLoading(true);
 
-    const loadUserData = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-
-        // Načíst settings
-        const settings = await firestoreService.getUserSettings(
-          currentUser.uid
-        );
-        setUserSettings(settings);
-
-        // Subscribe to devices (Tuya)
-        devicesUnsubscribe = await deviceService.subscribeToUserDevices(
-          currentUser.uid,
-          setDevices
-        );
-
-        // Subscribe to family members
-        familyUnsubscribe = await firestoreService.subscribeToFamilyMembers(
-          (membersFromDB) => {
-            setFamilyMembers(membersFromDB);
-          }
-        );
-
-        // Subscribe to calendar events
-        eventsUnsubscribe = await firestoreService.subscribeToEvents(
-          currentUser.uid,
-          (eventsFromDB) => {
-            setEvents(eventsFromDB);
-          }
-        );
-
+    firestoreService
+      .subscribeToEvents(currentUser.uid, (eventsFromDB) => {
+        setEvents(eventsFromDB);
         setLoading(false);
-      } catch (err: any) {
+      })
+      .then((unsubscribe) => {
+        if (zruseno) unsubscribe();
+        else eventsUnsubscribe = unsubscribe;
+      })
+      .catch((err) => {
         console.error('Error loading user data:', err);
-        setError(err.message || 'Nepodařilo se načíst data');
         setLoading(false);
-      }
-    };
+      });
 
-    loadUserData();
-
-    // Cleanup funkce
     return () => {
-      devicesUnsubscribe?.();
-      familyUnsubscribe?.();
+      zruseno = true;
       eventsUnsubscribe?.();
     };
   }, [currentUser]);
 
-  const updateSettings = async (updates: Partial<UserSettings>) => {
-    if (!currentUser || !userSettings) return;
+  // Smí tenhle účet dovnitř? Hlásí se jen opakované odmítnutí serverem, nikdy
+  // výpadek sítě, a nikdy členovi rodiny, který tu už data měl.
+  useEffect(() => {
+    setPristupZamitnut(false);
+    if (!currentUser) return;
 
-    try {
-      await firestoreService.updateUserSettings(currentUser.uid, updates);
-      setUserSettings({ ...userSettings, ...updates, updatedAt: Date.now() });
-    } catch (err: any) {
-      setError(err.message);
-      throw err;
-    }
-  };
+    const { uid } = currentUser;
+    let zruseno = false;
+    let casovac: ReturnType<typeof setTimeout> | undefined;
+    let odmitnuto = false;
 
-  const syncDevices = async (newDevices: TuyaDevice[]) => {
-    if (!currentUser) throw new Error('Not authenticated');
+    const over = async () => {
+      let smi = await smiCist(uid);
+      if (smi === false && !zruseno) {
+        odmitnuto = true;
+        // Může za to i prošlé přihlášení → s čerstvým zkusit ještě jednou
+        try {
+          await auth.currentUser?.getIdToken(true);
+          await new Promise((hotovo) => setTimeout(hotovo, 1500));
+          smi = zruseno ? null : await smiCist(uid);
+        } catch {
+          smi = null;
+        }
+      }
+      if (zruseno) return;
 
-    try {
-      await deviceService.saveUserDevices(currentUser.uid, newDevices);
-    } catch (err: any) {
-      setError(err.message);
-      throw err;
-    }
-  };
+      if (smi === true) {
+        zapamatujPristup(uid);
+        // Odběry dat server mezitím ukončil → načíst stránku znovu
+        if (odmitnuto) bezpecnyReload('přístup je zpátky', { poChybe: true });
+        return;
+      }
+      if (smi === false) {
+        console.warn('⚠️ Server tomuhle účtu data nevydal');
+        if (!maOverenyPristup(uid)) setPristupZamitnut(true);
+      }
+      // Neznámý výsledek (pomalá síť) hlídat jen u účtu, který tu ještě data neměl
+      if (odmitnuto || !maOverenyPristup(uid)) casovac = setTimeout(over, 60000);
+    };
+    over();
 
-  return {
-    devices,
-    userSettings,
-    familyMembers,
-    events,
-    loading,
-    error,
-    updateSettings,
-    syncDevices,
-  };
+    return () => {
+      zruseno = true;
+      clearTimeout(casovac);
+    };
+  }, [currentUser]);
+
+  return { events, loading, pristupZamitnut };
 };
 
 export const useUserData = useFirestore;

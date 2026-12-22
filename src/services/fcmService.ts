@@ -1,7 +1,8 @@
 // src/services/fcmService.ts
 
-import { getToken, onMessage, type Messaging } from 'firebase/messaging';
-import { getMessagingInstance } from '../config/firebase';
+import { deleteToken, getToken, onMessage, type Messaging } from 'firebase/messaging';
+import { arrayRemove, doc, updateDoc } from 'firebase/firestore';
+import { db, getMessagingInstance } from '../config/firebase';
 import { firestoreService } from './firestoreService';
 
 const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY;
@@ -116,6 +117,47 @@ class FCMService {
        callback(payload);
      });
    }
+
+  /**
+   * Při odhlášení: tohle zařízení už nemá dostávat notifikace odhlášeného člena.
+   * Zneplatnění tokenu platí i pro jeho kopie u ostatních členů.
+   * Bez internetu nemusí nikdy skončit — volat s časovým limitem.
+   */
+  async odhlasit(userId: string): Promise<void> {
+    const messaging = getMessagingInstance();
+    // Bez uděleného povolení by se getToken při odhlašování ptal na notifikace
+    if (!messaging || Notification.permission !== 'granted') return;
+
+    const registration = await navigator.serviceWorker.getRegistration('/');
+    if (!registration) return;
+
+    // Stejný klíč i service worker jako výš, jinak by vznikl nový token.
+    // Bez internetu se zjistit nemusí → další kroky na něj nesmí čekat.
+    const token =
+      this.currentToken ??
+      (await Promise.race([
+        getToken(messaging, {
+          vapidKey: VAPID_KEY,
+          serviceWorkerRegistration: registration,
+        }).catch(() => null),
+        new Promise<null>((hotovo) => setTimeout(() => hotovo(null), 2000)),
+      ]));
+    this.currentToken = null;
+
+    await Promise.allSettled([
+      token
+        ? updateDoc(doc(db, 'userSettings', userId), {
+            fcmTokens: arrayRemove(token),
+          })
+        : null,
+      deleteToken(messaging),
+      // Bez internetu se deleteToken zastaví dřív, než odběr v prohlížeči zruší.
+      // Zrušený odběr = starý token nic nedoručí a další přihlášení dostane nový.
+      registration.pushManager
+        .getSubscription()
+        .then((odber) => odber?.unsubscribe()),
+    ]);
+  }
 
   /**
    * Vrátí aktuální token (pokud existuje)

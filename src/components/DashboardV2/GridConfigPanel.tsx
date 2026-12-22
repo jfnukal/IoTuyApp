@@ -57,16 +57,18 @@ const GridConfigPanel: React.FC = () => {
             <button className="gcp-action-btn" onClick={() => { setShowSizeModal(true); setOpen(false); }}>
               <span>⤢</span> Změna velikosti
             </button>
-            <button className="gcp-action-btn" onClick={() => navigate('/v1')}>
-              <span>🏠</span> Starý dashboard
-            </button>
             <button className="gcp-action-btn" onClick={() => navigate('/settings')}>
               <span>🛠️</span> Nastavení
             </button>
             <button className="gcp-action-btn" onClick={requestPermission}>
               <span>🔔</span> Notifikace {unreadCount > 0 && <span className="gcp-badge">{unreadCount}</span>}
             </button>
-            <button className="gcp-action-btn gcp-action-btn--logout" onClick={logout}>
+            <button
+              className="gcp-action-btn gcp-action-btn--logout"
+              onClick={() => {
+                if (window.confirm('Opravdu odhlásit toto zařízení? Znovu se přihlásíš jen rodinným Google účtem.')) logout();
+              }}
+            >
               <span>🚪</span> Odhlásit
             </button>
           </div>

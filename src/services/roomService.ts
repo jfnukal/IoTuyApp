@@ -37,13 +37,13 @@ class RoomService {
       const batch = deviceService.getWriteBatch();
       const deviceRef = doc(db, 'devices', deviceId);
 
-      // Krok 1: Aktualizuj samotné zařízení
+      // Krok 1: Aktualizuj samotné zařízení (ne lastUpdated: to je čas měření)
       if (newRoomId) {
-        batch.update(deviceRef, { roomId: newRoomId, lastUpdated: Date.now() });
+        batch.update(deviceRef, { roomId: newRoomId, updatedAt: Date.now() });
       } else {
         batch.update(deviceRef, {
           roomId: deleteField(),
-          lastUpdated: Date.now(),
+          updatedAt: Date.now(),
         });
       }
 

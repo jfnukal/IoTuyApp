@@ -28,6 +28,9 @@ interface DeviceGridProps {
   isLayoutEditMode: boolean;
 }
 
+// V režimu úprav se karty jen přesouvají — tažení za tlačítko nesmí nic zapnout
+const noCommand = async () => {};
+
 export const DeviceGrid: React.FC<DeviceGridProps> = ({
   devices,
   onToggle,
@@ -146,7 +149,8 @@ export const DeviceGrid: React.FC<DeviceGridProps> = ({
         onLayoutChange={(_currentLayout, allLayouts) => {
           if (allLayouts.lg) {
             setLayouts({ lg: allLayouts.lg });
-            handleLayoutSave(allLayouts.lg);
+            // Mřížka tohle volá i při pouhém otevření stránky → ukládat jen úpravy
+            if (isLayoutEditMode) handleLayoutSave(allLayouts.lg);
           }
         }}
         isDraggable={isLayoutEditMode}
@@ -165,8 +169,8 @@ export const DeviceGrid: React.FC<DeviceGridProps> = ({
           >
             <DeviceCardRenderer
               device={device}
-              onToggle={onToggle}
-              onControl={onControl}
+              onToggle={isLayoutEditMode ? noCommand : onToggle}
+              onControl={isLayoutEditMode ? noCommand : onControl}
               isDebugVisible={isDebugVisible}
               onHeaderClick={
                 isLayoutEditMode ? undefined : () => onCardClick(device)

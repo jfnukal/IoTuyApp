@@ -9,6 +9,9 @@ const PTZCameraCard: React.FC<
   DeviceCardProps & { isDebugVisible?: boolean }
 > = ({ device, onControl, isDebugVisible = false, onHeaderClick }) => {
   const [isPtzActive, setIsPtzActive] = useState(false);
+  const [ptzError, setPtzError] = useState<string | null>(null);
+  // Z téhle karty se spouštěla siréna → nabízet vypnutí, i kdyby stav nesouhlasil
+  const [sirenStarted, setSirenStarted] = useState(false);
 
   // 🎨 Zjisti nastavení karty
   const cardSize = device.cardSettings?.size || 'medium';
@@ -39,19 +42,43 @@ const PTZCameraCard: React.FC<
   const handlePTZ = async (direction: string) => {
     if (!onControl || !device.online) return;
 
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 500));
+
     setIsPtzActive(true);
+    setPtzError(null);
     try {
       await onControl(device.id, [{ code: 'ptz_control', value: direction }]);
     } catch (error) {
       console.error('❌ Chyba při PTZ ovládání:', error);
-    } finally {
-      // Automaticky zastav po 500ms
-      setTimeout(() => {
-        if (onControl) {
-          onControl(device.id, [{ code: 'ptz_stop', value: true }]);
-        }
-        setIsPtzActive(false);
-      }, 500);
+      setPtzError('Kamera neodpověděla');
+    }
+
+    // Automaticky zastav po 500ms; nepovedené zastavení zkus ještě dvakrát,
+    // jinak by se kamera točila až na doraz
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await wait();
+      try {
+        await onControl(device.id, [{ code: 'ptz_stop', value: true }]);
+        break;
+      } catch (error) {
+        console.error('❌ Chyba při zastavení kamery:', error);
+        if (attempt === 3) setPtzError('Kameru se nepodařilo zastavit');
+      }
+    }
+    setIsPtzActive(false);
+  };
+
+  // Siréna: spuštění až po potvrzení, vypnutí hned
+  const handleSiren = async (turnOn: boolean) => {
+    if (!onControl || !device.online) return;
+    if (turnOn && !window.confirm('Opravdu spustit sirénu?')) return;
+
+    if (turnOn) setSirenStarted(true);
+    try {
+      await onControl(device.id, [{ code: 'siren_switch', value: turnOn }]);
+      if (!turnOn) setSirenStarted(false);
+    } catch (error) {
+      console.error('❌ Chyba při ovládání sirény:', error);
     }
   };
 
@@ -151,6 +178,7 @@ const PTZCameraCard: React.FC<
         {/* PTZ Controls */}
         <div className="ptz-controls-section">
           <div className="section-title">🎮 PTZ Ovládání</div>
+          {ptzError && <div className="ptz-error">⚠️ {ptzError}</div>}
 
           <div className="ptz-joystick">
             {/* Horní tlačítka */}
@@ -247,7 +275,7 @@ const PTZCameraCard: React.FC<
             {/* Siréna */}
             <button
               className={`action-btn ${sirenSwitch ? 'active' : ''}`}
-              onClick={() => handleToggle('siren_switch', sirenSwitch)}
+              onClick={() => handleSiren(!sirenSwitch)}
               disabled={!device.online}
               title="Siréna"
             >
@@ -270,6 +298,16 @@ const PTZCameraCard: React.FC<
               </span>
             </div>
           </div>
+
+          {(sirenSwitch || sirenStarted) && (
+            <button
+              className="action-btn siren-off-btn"
+              onClick={() => handleSiren(false)}
+              disabled={!device.online}
+            >
+              <span className="action-label">🔇 Vypnout sirénu</span>
+            </button>
+          )}
         </div>
 
         {/* Status Info */}

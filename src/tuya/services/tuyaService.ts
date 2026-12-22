@@ -111,6 +111,10 @@ class TuyaService {
     deviceId: string,
     commands: { code: string; value: any }[]
   ): Promise<boolean> {
+    // Bez limitu by po probuzení tabletu (ještě bez Wi-Fi) zůstalo ovládání
+    // na kartě zamčené i minuty
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       console.log(`🎮 Ovládám zařízení ${deviceId}:`, commands);
 
@@ -120,13 +124,18 @@ class TuyaService {
           deviceId,
           commands,
         }),
+        signal: controller.signal,
       });
 
+      const data = await response.json().catch(() => ({}));
+
       if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+        // `message` = důvod od Tuya, `error` je u control-device jen obecný text
+        throw new Error(
+          data.message || data.error || `HTTP error! status: ${response.status}`
+        );
       }
 
-      const data = await response.json();
       console.log('📦 RAW DATA Z API:', JSON.stringify(data, null, 2));
       if (!data.success) {
         throw new Error(data.error || 'Nepodařilo se ovládat zařízení');
@@ -136,7 +145,12 @@ class TuyaService {
       return true;
     } catch (error) {
       console.error('❌ Chyba při ovládání zařízení:', error);
+      if (controller.signal.aborted) {
+        throw new Error('zařízení neodpovědělo včas');
+      }
       throw error;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
@@ -302,49 +316,6 @@ class TuyaService {
    */
   async toggle(deviceId: string, currentState: boolean): Promise<boolean> {
     return currentState ? this.turnOff(deviceId) : this.turnOn(deviceId);
-  }
-
-  /**
-   * Získá snapshot z doorbell
-   */
-   async getDoorbellSnapshot(deviceId: string): Promise<string | null> {
-    try {
-      console.log(`📸 Získávám snapshot pro doorbell ${deviceId}...`);
-
-      const response = await this.callFunction('get-doorbell-snapshot', {
-        method: 'POST',
-        body: JSON.stringify({
-          deviceId,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
-
-      if (!data.success) {
-        throw new Error(data.error || 'Nepodařilo se získat snapshot');
-      }
-
-      console.log('✅ Snapshot URL získána');
-      return data.snapshot?.url || null;
-    } catch (error) {
-      console.error('❌ Chyba při získávání snapshotu:', error);
-      return null;
-    }
-  }
-
-  /**
-   * Proxy pro načítání obrázků (obchází CORS)
-   * POZOR: funkce image-proxy chce přihlašovací token, <img src> ho neposílá —
-   * obrázek je potřeba stáhnout přes callFunction (zatím se nikde nepoužívá)
-   */
-  getProxiedImageUrl(originalUrl: string): string {
-    if (!originalUrl) return '';
-    const encodedUrl = encodeURIComponent(originalUrl);
-    return `${this.baseUrl}/image-proxy?url=${encodedUrl}`;
   }
 }
 

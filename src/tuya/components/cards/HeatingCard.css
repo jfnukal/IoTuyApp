@@ -25,15 +25,33 @@
   min-height: 0;
 }
 
-/* ==================== SLIDER VLEVO ==================== */
+/* ==================== CÍLOVÁ TEPLOTA VLEVO ==================== */
 
 .vertical-temp-control {
-  flex: 0 0 70px;
+  flex: 0 0 74px;
   display: flex;
-  flex-direction: row-reverse;
-  align-items: flex-start;
-  gap: 0.3rem;
-  padding: 0.5rem 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.temp-step-btn {
+  width: 56px;
+  height: 48px;
+  border-radius: 10px;
+  background: rgba(255, 107, 107, 0.15);
+  border: 1px solid rgba(255, 107, 107, 0.4);
+  color: #fff;
+  font-size: 1.6rem;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation; /* rychlé klepání nesmí přibližovat stránku */
+}
+
+.temp-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .temp-value-display {
@@ -45,68 +63,6 @@
   border-radius: 6px;
   text-align: center;
   white-space: nowrap;
-}
-
-.vertical-slider {
-  writing-mode: vertical-lr;
-  direction: rtl;
-  -webkit-appearance: slider-vertical;
-  width: 8px;
-  height: 160px;
-  margin: 0.5rem 0;
-  background: linear-gradient(to top, #4a9eff 0%, #ff6b6b 100%);
-  border-radius: 4px;
-  outline: none;
-  cursor: grab;
-}
-
-.vertical-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: white;
-  cursor: grab;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-  border: 2px solid #ff6b6b;
-}
-
-.vertical-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.1);
-}
-
-.vertical-slider::-moz-range-thumb {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: white;
-  cursor: grab;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-  border: 2px solid #ff6b6b;
-}
-
-.slider-labels {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.7rem;
-  color: rgba(255, 255, 255, 0.6);
-  height: 100%;
-}
-
-.label-top,
-.label-bottom {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.1rem;
-}
-
-.label-top .emoji,
-.label-bottom .emoji {
-  font-size: 1.2rem;
 }
 
 /* ==================== TERMOMETR VPRAVO ==================== */
@@ -148,14 +104,15 @@
 /* ==================== TLAČÍTKO REŽIMU ==================== */
 
 .mode-compact {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.1rem 0.4rem;
+  width: auto;
+  max-width: 100%;
+  padding: 0.35rem 0.5rem;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(74, 158, 255, 0.3);
   border-radius: 6px;
   font-size: 0.85rem;
+  font-weight: 500;
+  color: #fff;
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -166,17 +123,15 @@
 }
 
 .mode-compact:disabled {
+  background: rgba(255, 255, 255, 0.05);
+  color: #fff;
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-.mode-icon {
-  font-size: 1rem;
-}
-
-.mode-text {
+.mode-compact option {
+  background: #2a2a45;
   color: #fff;
-  font-weight: 500;
 }
 
 /* ==================== KOMPAKTNÍ HEADER ==================== */

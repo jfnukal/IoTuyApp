@@ -234,6 +234,19 @@
   gap: 6px;
 }
 
+.siren-off-btn {
+  width: 100%;
+  margin-top: 12px;
+  background: rgba(220, 38, 38, 0.6);
+}
+
+.ptz-error {
+  margin-bottom: 8px;
+  font-size: 12px;
+  text-align: center;
+  color: #fca5a5;
+}
+
 /* ==================== CAMERA INFO SECTION ==================== */
 .camera-info-section {
   padding: 0 16px 16px;

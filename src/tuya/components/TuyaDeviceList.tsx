@@ -1,5 +1,5 @@
 // src/tuya/components/TuyaDeviceList.tsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useTuya } from '../hooks/useTuya';
 import './TuyaDeviceList.css';
 import { DeviceGrid } from './grid/DeviceGrid';
@@ -37,19 +37,30 @@ type CategoryFilter =
       deviceCount,
       isLoading,
       error,
+      controlError,
+      clearControlError,
       syncDevices,
       toggleDevice,
       controlDevice,
     } = useTuya();
   
     // Zde už nesmí být: const [categoryFilter] = useState...
-  // Stav pro sledování, které zařízení jsme otevřeli (celý OBJEKT, ne jen ID)
-  const [selectedDevice, setSelectedDevice] = useState<TuyaDevice | null>(null);
+  // Které zařízení je otevřené — jen ID, ať okno detailu ukazuje živý stav
+  // (s kopií z okamžiku kliknutí nešlo vypnout, co se v něm zaplo)
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const selectedDevice = devices.find((d) => d.id === selectedDeviceId);
+
+  // Hláška o nepovedeném povelu po chvíli sama zmizí
+  useEffect(() => {
+    if (!controlError) return;
+    const t = setTimeout(clearControlError, 10000);
+    return () => clearTimeout(t);
+  }, [controlError, clearControlError]);
 
   // Handler pro kliknutí na kartu (přijímá celý objekt)
   const handleCardClick = (device: TuyaDevice) => {
     if (!isLayoutEditMode) {
-      setSelectedDevice(device); // Ukládáme celý objekt
+      setSelectedDeviceId(device.id);
     } else {
     }
   };
@@ -105,7 +116,7 @@ const filteredDevices = useMemo(() => {
     );
   }
 
-  if (error) {
+  if (error && devices.length === 0) {
     return (
       <div className="tuya-device-list">
         <div className="error-state">
@@ -178,10 +189,20 @@ const filteredDevices = useMemo(() => {
         )}
       </div>
 
+      {controlError && (
+        <div
+          className="control-error-banner"
+          onClick={clearControlError}
+          role="alert"
+        >
+          ⚠️ Povel se nepovedl: {controlError}
+        </div>
+      )}
+
       {selectedDevice && (
         <DeviceDetailModal
           device={selectedDevice}
-          onClose={() => setSelectedDevice(null)}
+          onClose={() => setSelectedDeviceId(null)}
         />
       )}
     </>

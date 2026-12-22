@@ -20,7 +20,10 @@ export const useTuya = ({ autoSync = 'all' }: UseTuyaOptions = {}) => {
   const [devices, setDevices] = useState<TuyaDevice[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
+  // Chyba načtení / synchronizace seznamu
   const [error, setError] = useState<string | null>(null);
+  // Nepovedený povel — zvlášť, ať kvůli jedné zásuvce nezmizí celý seznam
+  const [controlError, setControlError] = useState<string | null>(null);
 
   // Aktuální zařízení — ref, ať refreshDevices nemusí měnit identitu
   const devicesRef = useRef<TuyaDevice[]>([]);
@@ -106,12 +109,18 @@ export const useTuya = ({ autoSync = 'all' }: UseTuyaOptions = {}) => {
    */
   const controlDevice = useCallback(
     async (deviceId: string, commands: { code: string; value: any }[]) => {
+      // Otáčení kamery: hodnoty nejsou stav zařízení (neukládat) a chybu si
+      // hlásí karta kamery sama, protože zastavení zkouší opakovaně
+      const isPtz = commands.every((cmd) => cmd.code.startsWith('ptz_'));
+
       try {
-        setError(null);
+        if (!isPtz) setControlError(null);
         await tuyaService.controlDevice(deviceId, commands);
-        
+        if (isPtz) return;
+
         // ✅ Optimistická aktualizace - aktualizuj status v Firestore okamžitě
-        const device = devices.find(d => d.id === deviceId);
+        // (z refu: během povelu se stav mohl změnit, třeba druhou zásuvkou)
+        const device = devicesRef.current.find(d => d.id === deviceId);
         if (device) {
           const updatedStatus = [...(device.status || [])];
           
@@ -124,16 +133,31 @@ export const useTuya = ({ autoSync = 'all' }: UseTuyaOptions = {}) => {
             }
           });
           
-          await deviceService.updateDevice(deviceId, { status: updatedStatus });
+          // Nečekat: potvrzení ze serveru po probuzení tabletu může trvat dlouho,
+          // na obrazovce se změna ukáže hned i bez něj
+          deviceService
+            .updateDevice(deviceId, { status: updatedStatus })
+            .catch(console.error);
         }
       } catch (err: any) {
         console.error('❌ Tuya: Chyba při ovládání:', err);
-        setError(err.message || 'Nepodařilo se ovládat zařízení');
+        if (!isPtz) {
+          const message: string = err.message || 'neznámá chyba';
+          setControlError(
+            /offline/i.test(message)
+              ? 'zařízení je offline'
+              : /failed to fetch/i.test(message)
+                ? 'není spojení se serverem'
+                : message
+          );
+        }
         throw err;
       }
     },
-    [devices]
+    []
   );
+
+  const clearControlError = useCallback(() => setControlError(null), []);
 
   /**
    * ⚡ Zapnout zařízení
@@ -228,10 +252,12 @@ export const useTuya = ({ autoSync = 'all' }: UseTuyaOptions = {}) => {
     isLoading,
     isSyncing,
     error,
+    controlError,
 
     // Methods
     syncDevices,
     controlDevice,
+    clearControlError,
     turnOn,
     turnOff,
     toggleDevice,

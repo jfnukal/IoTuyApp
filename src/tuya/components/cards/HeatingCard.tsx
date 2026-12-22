@@ -1,10 +1,21 @@
 // src/tuya/components/cards/HeatingCard.tsx
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import type { DeviceCardProps } from '../../../types';
 import { getTemperature, getStatusValue } from '../../utils/deviceHelpers';
 import { useRooms } from '../../hooks/useRooms';
 import DebugSection from './DebugSection';
 import './HeatingCard.css';
+
+// Rozsah a krok cílové teploty (°C)
+const TEMP_MIN = 5;
+const TEMP_MAX = 30;
+const TEMP_STEP = 0.5;
+// Kolik ms po posledním klepnutí na − / + se teplota odešle
+const SEND_DELAY_MS = 1500;
+// Starší neodeslané klepnutí se zahodí (víc než 20s limit povelu, na který může čekat)
+const MAX_TAP_AGE_MS = 30 * 1000;
+
+const SELECTABLE_MODES = ['auto', 'manual', 'comfort', 'eco', 'holiday', 'BOOST'];
 
 const HeatingCard: React.FC<DeviceCardProps & { isDebugVisible?: boolean }> = ({
   device,
@@ -18,9 +29,37 @@ const HeatingCard: React.FC<DeviceCardProps & { isDebugVisible?: boolean }> = ({
   const { rooms } = useRooms();
   const room = rooms.find(r => r.id === device.roomId);
 
-  // 🆕 Lokální state pro slider - umožní plynulý pohyb bez čekání na API
+  // Teplota naklikaná tlačítky − / +, kterou topení ještě nepotvrdilo
   const [localTempSet, setLocalTempSet] = useState<number | null>(null);
-  const isDragging = useRef(false);
+  const wantedTemp = useRef<number | null>(null);
+  const lastTapAt = useRef(0);
+  const sendTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sendTemp = useRef<() => void>(() => {});
+  const isSending = useRef(false);
+
+  // Vybraný režim, dokud ho topení nepotvrdí
+  const [pendingMode, setPendingMode] = useState<string | null>(null);
+
+  // Zavření karty nebo zhasnutí displeje před odesláním: naklikanou teplotu
+  // odeslat hned — uspaná stránka by ji poslala až po probuzení, třeba ráno
+  useEffect(() => {
+    const sendNow = () => {
+      if (sendTimer.current) {
+        clearTimeout(sendTimer.current);
+        sendTimer.current = null;
+        sendTemp.current();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') sendNow();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      sendNow();
+    };
+  }, []);
 
   // 🎨 Zjisti nastavení karty
   const cardSize = device.cardSettings?.size || 'medium';
@@ -29,59 +68,88 @@ const HeatingCard: React.FC<DeviceCardProps & { isDebugVisible?: boolean }> = ({
   // Získej hodnoty z status
   const tempCurrent = getTemperature(device.status);
   const tempSetRaw = getStatusValue(device.status, 'temp_set');
-  const tempSet = tempSetRaw !== undefined ? tempSetRaw / 10 : 20;
+  const tempSet = typeof tempSetRaw === 'number' ? tempSetRaw / 10 : undefined;
   const mode = getStatusValue(device.status, 'mode') || 'auto';
   const valve = getStatusValue(device.status, 'valve'); // 🆕 Stav ventilu
 
-  // 🆕 Zobrazovaná teplota - buď lokální (při táhnutí) nebo z API
+  // 🆕 Zobrazovaná teplota - buď naklikaná nebo z API (undefined = neznámá)
   const displayTempSet = localTempSet !== null ? localTempSet : tempSet;
+  const displayTempText =
+    displayTempSet !== undefined ? displayTempSet.toFixed(1) : '--';
 
-  // 🆕 Handler pro pohyb sliderem (jen lokální změna)
-  const handleSliderChange = (newTemp: number) => {
-    isDragging.current = true;
-    setLocalTempSet(newTemp);
+  // Klepnutí na − / + (jen lokální změna, odešle se až chvíli po posledním)
+  const handleTempStep = (step: number) => {
+    const base = wantedTemp.current ?? tempSet;
+    if (!onControl || !device.online || base === undefined) return;
+
+    const rounded = Math.round((base + step) / TEMP_STEP) * TEMP_STEP;
+    const next = Math.min(TEMP_MAX, Math.max(TEMP_MIN, rounded));
+    wantedTemp.current = next;
+    lastTapAt.current = Date.now();
+    setLocalTempSet(next);
+
+    sendTemp.current = handleTempSend;
+    if (sendTimer.current) clearTimeout(sendTimer.current);
+    sendTimer.current = setTimeout(handleTempSend, SEND_DELAY_MS);
   };
 
-  // 🆕 Handler pro puštění slideru (odeslání do API)
-  const handleSliderRelease = async () => {
-    if (!onControl || !device.online || localTempSet === null) {
+  // Odeslání naklikané teploty do API
+  const handleTempSend = async () => {
+    sendTimer.current = null;
+    const target = wantedTemp.current;
+    if (!onControl || target === null) return;
+    if (Date.now() - lastTapAt.current > MAX_TAP_AGE_MS) {
+      // Stránka mezitím spala — takhle starý povel už nikdo nečeká
+      wantedTemp.current = null;
       setLocalTempSet(null);
-      isDragging.current = false;
+      return;
+    }
+    if (isSending.current) {
+      // Předchozí povel ještě běží — počkat, ať se nepředběhnou
+      sendTimer.current = setTimeout(handleTempSend, 300);
       return;
     }
 
+    isSending.current = true;
     setIsAdjusting(true);
     try {
       // Připrav příkazy - vždy nastavit teplotu
       const commands: { code: string; value: any }[] = [
-        { code: 'temp_set', value: Math.round(localTempSet * 10) },
+        { code: 'temp_set', value: Math.round(target * 10) },
       ];
       
       // Změň režim na manual JEN pokud byl v "auto" (Program)
       if (mode === 'auto') {
         commands.push({ code: 'mode', value: 'manual' });
-        console.log('🌡️ Teplota nastavena na', localTempSet, '+ režim změněn z auto na manual');
+        console.log('🌡️ Teplota nastavena na', target, '+ režim změněn z auto na manual');
       } else {
-        console.log('🌡️ Teplota nastavena na', localTempSet, '(režim zůstává:', mode, ')');
+        console.log('🌡️ Teplota nastavena na', target, '(režim zůstává:', mode, ')');
       }
       
       await onControl(device.id, commands);
     } catch (error) {
       console.error('Chyba při nastavení teploty:', error);
     } finally {
+      isSending.current = false;
       setIsAdjusting(false);
-      setLocalTempSet(null);
-      isDragging.current = false;
+      // Mezitím naklikaná další změna se nesmí ztratit
+      if (wantedTemp.current === target) {
+        wantedTemp.current = null;
+        setLocalTempSet(null);
+      }
     }
   };
 
   const handleModeChange = async (newMode: string) => {
     if (!onControl || !device.online) return;
 
+    setPendingMode(newMode);
     try {
       await onControl(device.id, [{ code: 'mode', value: newMode }]);
     } catch (error) {
       console.error('❌ HEATING: Chyba při změně režimu:', error);
+    } finally {
+      setPendingMode(null);
     }
   };
 
@@ -193,50 +261,54 @@ const getDisplayName = (): string | null => {
         </div>
       </div>
 
-      {/* Body - Kompaktní layout s vertikálním posuvníkem */}
+      {/* Body - Kompaktní layout s tlačítky − / + */}
       <div className="tuya-card-body heating-body-compact">
         {tempCurrent !== undefined ? (
           <div className="heating-compact-layout">
-            {/* Levá strana - Vertikální posuvník */}
+            {/* Levá strana - Cílová teplota. Tlačítka místo posuvníku: ten se
+                chytal při posouvání stránky prstem a přenastavil topení */}
             <div className="vertical-temp-control">
+              <button
+                className="temp-step-btn"
+                onClick={() => handleTempStep(TEMP_STEP)}
+                disabled={
+                  !device.online ||
+                  pendingMode !== null ||
+                  displayTempSet === undefined ||
+                  displayTempSet >= TEMP_MAX
+                }
+                aria-label="Zvýšit cílovou teplotu"
+              >
+                +
+              </button>
+
               <div className="temp-value-display">
-                {displayTempSet.toFixed(1)}°C
+                {displayTempText}°C
                 {localTempSet !== null && (
                   <span style={{ fontSize: '0.6em', opacity: 0.7 }}> ⏳</span>
                 )}
               </div>
 
-              <input
-                type="range"
-                min="5"
-                max="30"
-                step="0.5"
-                value={displayTempSet}
-                onChange={(e) => handleSliderChange(parseFloat(e.target.value))}
-                onMouseUp={handleSliderRelease}
-                onTouchEnd={handleSliderRelease}
-                disabled={!device.online}
-                className="vertical-slider"
-                style={{ cursor: device.online ? 'grab' : 'not-allowed' }}
-              />
-
-              <div className="slider-labels">
-                <div className="label-top">
-                  <span className="emoji">🔥</span>
-                  <span>30°C</span>
-                </div>
-                <div className="label-bottom">
-                  <span className="emoji">🧊</span>
-                  <span>5°C</span>
-                </div>
-              </div>
+              <button
+                className="temp-step-btn"
+                onClick={() => handleTempStep(-TEMP_STEP)}
+                disabled={
+                  !device.online ||
+                  pendingMode !== null ||
+                  displayTempSet === undefined ||
+                  displayTempSet <= TEMP_MIN
+                }
+                aria-label="Snížit cílovou teplotu"
+              >
+                −
+              </button>
             </div>
 
             {/* Pravá strana - Budík */}
             <div className="thermometer-compact">
               {/* Cíl v rohu */}
               <div className="target-badge-compact">
-                Cíl: <strong>{displayTempSet.toFixed(1)}°C</strong>
+                Cíl: <strong>{displayTempText}°C</strong>
                 {valve !== undefined && (
                   <span
                     style={{
@@ -286,10 +358,10 @@ const getDisplayName = (): string | null => {
                   x2="80"
                   y2="30"
                   stroke="#ffc107"
-                  strokeWidth="4"
+                  strokeWidth={displayTempSet !== undefined ? 4 : 0}
                   strokeLinecap="round"
                   transform={`rotate(${
-                    ((displayTempSet - 5) / 25) * 360
+                    (((displayTempSet ?? 5) - 5) / 25) * 360
                   } 80 80)`}
                   style={{
                     filter: 'drop-shadow(0 0 6px rgba(255, 193, 7, 0.8))',
@@ -318,31 +390,33 @@ const getDisplayName = (): string | null => {
                 </text>
               </svg>
 
-              {/* Režim pod budíkem - KLIKATELNÝ */}
-              <button 
-                className="mode-compact clickable"
-                onClick={() => {
-                  const modes = [
-                    'comfort',
-                    'auto',
-                    'holiday',
-                    'eco',
-                    'manual',
-                    'BOOST',
-                  ];
-                  const currentIndex = modes.indexOf(mode);
-                  const nextIndex =
-                    currentIndex === -1 ? 0 : (currentIndex + 1) % modes.length;
-                  const nextMode = modes[nextIndex];
-                  console.log('🔥 Měním režim z', mode, 'na', nextMode);
-                  handleModeChange(nextMode);
-                }}
-                disabled={!device.online || isAdjusting}
-                title="Klikni pro změnu režimu"
+              {/* Režim pod budíkem - výběr ze seznamu (postupné přepínání
+                  posílalo topení i všechny režimy po cestě) */}
+              <select
+                className="mode-compact"
+                value={pendingMode ?? mode}
+                onChange={(e) => handleModeChange(e.target.value)}
+                disabled={
+                  !device.online ||
+                  isAdjusting ||
+                  pendingMode !== null ||
+                  localTempSet !== null
+                }
+                title="Vyber režim topení"
+                aria-label="Režim topení"
               >
-                <span className="mode-icon">{getModeIcon(mode)}</span>
-                <span className="mode-text">{getModeLabel(mode)}</span>
-              </button>
+                {/* Režim, který v nabídce není (třeba Dočasná), jen ukázat */}
+                {!SELECTABLE_MODES.includes(mode) && (
+                  <option value={mode}>
+                    {getModeIcon(mode)} {getModeLabel(mode)}
+                  </option>
+                )}
+                {SELECTABLE_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {pendingMode === m ? '⏳' : getModeIcon(m)} {getModeLabel(m)}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         ) : (

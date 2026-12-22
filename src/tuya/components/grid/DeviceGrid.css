@@ -69,6 +69,11 @@
   transition: all 0.2s;
 }
 
+/* Při přesouvání karet nesmí tlačítka na kartě reagovat (posílala by povely) */
+.grid-item-draggable > *:not(.react-resizable-handle) {
+  pointer-events: none;
+}
+
 .grid-item-draggable:hover {
   border-color: rgba(102, 126, 234, 1) !important;
   transform: scale(1.02);

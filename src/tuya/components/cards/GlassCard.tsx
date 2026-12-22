@@ -102,7 +102,9 @@ const GlassCard: React.FC<GlassCardProps> = ({
     () =>
       [
         {
-          code: 'switch_1',
+          // Zařízení, které zná jen „switch", povel switch_1 odmítne
+          code:
+            getStatusValue(status, 'switch_1') == null ? 'switch' : 'switch_1',
           val:
             getStatusValue(status, 'switch_1') ??
             getStatusValue(status, 'switch'),
@@ -155,6 +157,8 @@ const GlassCard: React.FC<GlassCardProps> = ({
         if (onControl)
           await onControl(device.id, [{ code, value: !currentVal }]);
         else if (onToggle) await onToggle(device.id);
+      } catch (error) {
+        console.error(`Chyba při přepínání ${code}:`, error);
       } finally {
         setLoadingSwitches((prev) => prev.filter((c) => c !== code));
       }

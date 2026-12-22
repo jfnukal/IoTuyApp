@@ -15,7 +15,9 @@ const FloorPlanPage: React.FC = () => {
   const { devices, isLoading: devicesLoading, error: devicesError } = useTuya();
   const { floors, isLoading: houseLoading } = useHouse();
 
-  const [selectedDevice, setSelectedDevice] = useState<TuyaDevice | null>(null);
+  // Jen ID — okno detailu musí ukazovat živý stav, ne kopii z okamžiku kliknutí
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const selectedDevice = devices.find((d) => d.id === selectedDeviceId);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [selectedFloorId, setSelectedFloorId] = useState<string | null>(null);
 
@@ -32,7 +34,7 @@ const FloorPlanPage: React.FC = () => {
 
   // Handler pro kliknutí na zařízení
   const handleDeviceClick = (device: TuyaDevice) => {
-    setSelectedDevice(device);
+    setSelectedDeviceId(device.id);
   };
 
   // Handler pro drop zařízení na půdorys
@@ -170,7 +172,7 @@ const FloorPlanPage: React.FC = () => {
       {selectedDevice && (
         <DeviceDetailModal
           device={selectedDevice}
-          onClose={() => setSelectedDevice(null)}
+          onClose={() => setSelectedDeviceId(null)}
         />
       )}
     </div>

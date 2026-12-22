@@ -2,8 +2,6 @@
 import {
   doc,
   collection,
-  query,
-  where,
   getDocs,
   updateDoc,
   onSnapshot,
@@ -38,15 +36,17 @@ class DeviceService {
   }
 
   // ==================== DEVICES ====================
+  // Zařízení jsou společná pro celou domácnost → čtou se všechna, bez ohledu
+  // na `userId` v dokumentu. (S filtrem viděl zařízení jen jeden účet a plná
+  // synchronizace z jiného účtu smazala místnosti, názvy i rozložení.)
 
   async subscribeToUserDevices(
-    uid: string,
+    _uid: string,
     callback: (devices: TuyaDevice[]) => void
   ): Promise<Unsubscribe> {
     try {
       const devicesRef = collection(db, 'devices');
-      const q = query(devicesRef, where('userId', '==', uid));
-      return onSnapshot(q, (snapshot) => {
+      return onSnapshot(devicesRef, (snapshot) => {
         const devices = snapshot.docs.map(
           (doc) => ({ id: doc.id, ...doc.data() } as TuyaDevice)
         );
@@ -58,11 +58,10 @@ class DeviceService {
     }
   }
 
-  async getUserDevices(uid: string): Promise<TuyaDevice[]> {
+  async getUserDevices(_uid: string): Promise<TuyaDevice[]> {
     try {
       const devicesRef = collection(db, 'devices');
-      const q = query(devicesRef, where('userId', '==', uid));
-      const querySnapshot = await getDocs(q);
+      const querySnapshot = await getDocs(devicesRef);
       const devices: TuyaDevice[] = [];
       querySnapshot.forEach((doc) => {
         devices.push({ id: doc.id, ...doc.data() } as TuyaDevice);
@@ -89,8 +88,7 @@ class DeviceService {
       const devicesRef = collection(db, 'devices');
 
       // Načti existující zařízení pro zachování uživatelských nastavení
-      const q = query(devicesRef, where('userId', '==', uid));
-      const existingDevicesSnapshot = await getDocs(q);
+      const existingDevicesSnapshot = await getDocs(devicesRef);
 
       // Vytvoř mapu existujících zařízení pro rychlý přístup
       const existingDevicesMap = new Map<string, any>();
@@ -124,12 +122,23 @@ class DeviceService {
           Object.entries(preservedSettings).filter(([_, v]) => v !== undefined)
         );
 
-        batch.set(docRef, {
+        const data: Partial<TuyaDevice> & { userId: string } = {
           ...device,
           ...cleanPreservedSettings,
-          userId: uid,
+          userId: existingData?.userId ?? uid,
           lastUpdated: Date.now(),
-        });
+        };
+
+        // Prázdný status nepřepisuje poslední známé hodnoty a `lastUpdated`
+        // se posouvá jen u čerstvě změřených (viz tuyaService.saveDevicesState)
+        if (existingData) {
+          const hasStatus = !!device.status?.length;
+          if (!hasStatus) delete data.status;
+          if (!hasStatus || !device.online) delete data.lastUpdated;
+        }
+
+        // merge: co se tu nezapisuje, v dokumentu zůstane
+        batch.set(docRef, data, { merge: true });
 
         processedIds.add(device.id);
       });
@@ -240,7 +249,7 @@ class DeviceService {
       const deviceRef = doc(db, 'devices', deviceId);
       await updateDoc(deviceRef, {
         ...customization,
-        lastUpdated: Date.now(),
+        updatedAt: Date.now(),
       });
     } catch (error) {
       console.error('Error updating device customization:', error);
@@ -260,7 +269,8 @@ class DeviceService {
     const deviceDocRef = doc(db, 'devices', deviceId);
     const updatesWithTimestamp = {
       ...dataToUpdate,
-      lastUpdated: Date.now(),
+      // Ne lastUpdated: změna nastavení není čerstvé měření (vypnula by auto-sync)
+      updatedAt: Date.now(),
     };
     batch.update(deviceDocRef, updatesWithTimestamp);
   }

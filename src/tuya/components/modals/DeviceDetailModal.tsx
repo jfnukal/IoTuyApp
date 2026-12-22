@@ -84,7 +84,7 @@ const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
 }) => {
   const { rooms, isLoading: roomsLoading } = useRooms();
   const { assignDeviceToRoom } = useRooms();
-  const { controlDevice } = useTuya();
+  const { controlDevice, controlError } = useTuya();
 
   // Aktivní tab
   const [activeTab, setActiveTab] = useState<TabType>('info');
@@ -134,7 +134,8 @@ const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
         updates.customIcon = customIcon;
       }
 
-      await deviceService.updateDevice(device.id, updates);
+      // Nastavení karty není čerstvé měření → lastUpdated neposouvat
+      await deviceService.updateDeviceKeepLastUpdated(device.id, updates);
 
       // Změna místnosti
       if (device.roomId !== selectedRoomId) {
@@ -231,6 +232,11 @@ const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
         {/* ===== BODY ===== */}
         <div className="device-modal-body">
           {error && <div className="error-message">{error}</div>}
+          {controlError && (
+            <div className="error-message">
+              ⚠️ Povel se nepovedl: {controlError}
+            </div>
+          )}
 
           {/* ===== TAB: INFO ===== */}
           {activeTab === 'info' && (

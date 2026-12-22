@@ -58,7 +58,7 @@ Scraper kupi.cz na Apify **nepíše do Firestore přímo** (do 8/2026 to dělal 
 - **„Levněji" jen u TÉHOŽ výrobku** (`jeTotez`, slova se musí krýt celá) — schválně přísnější než `priceMatching.ts`, do kterého to nepatří (je 1:1 s FD). kupi.cz NEUVÁDÍ velikost balení (u 3 435 z 3 435 nabídek chybí) → cena pod 55 % letákové = „asi jiné balení".
 - **Přepnutí na levnější obchod** = `letak.vybrano` (údaje z letáku zůstávají, jde vrátit). Platí do konce té akce (`platnaVolba`), pak se položka sama vrátí na leták. Porovnává se vždy proti letáku; změna obchodu letáku přepnutí ruší.
 - **Učení**: po potvrzení alias „jak tomu říká leták" → název na kupi.cz, jen když sedí obchod + cena na haléř, jen víceslovné.
-- Modely Gemini: `gemini-3.6-flash` (3 s), záloha `*-latest`. `gemini-flash-latest` 30. 11. neodpovídal ani za 45 s a `gemini-3.1-flash` / `gemini-3-flash` (zálohy v `geminiApi.ts` a `functions/src/parseRecipeUrl.ts`) vracejí 404 = NEEXISTUJÍ — tam zatím neopraveno.
+- Modely Gemini: `gemini-3.6-flash` (3 s), záloha `*-latest`. `gemini-flash-latest` 30. 11. neodpovídal ani za 45 s a `gemini-3.1-flash` / `gemini-3-flash` vracejí 404 = NEEXISTUJÍ (ze záloh v `geminiApi.ts` a `parseRecipeUrl.ts` vyřazeny 22. 12. 2026).
 - Zkouška `npm run test:letak` **83/83** (Jarkova fotka Penny: Müller Mix 12,90 měl ve stejném týdnu i Albert). Kdo mění `letakMatching.ts`, pouští ji; kdo `shoppingAnalyzer.ts`, i `test:ceny-doporuceni`.
 - V FD tohle NENÍ.
 
@@ -75,6 +75,17 @@ Scraper kupi.cz na Apify **nepíše do Firestore přímo** (do 8/2026 to dělal 
 - **`kalendarProjektor`** (Cloud Function, `functions/src/kalendarProjektor.ts`, 17. 12. 2026): dnešek + 2 dny z kalendáře pro Fuki Kino, stejný princip klíče jako `teplota.js` (jiný klíč). Ven jde den, svátek, čas a název, NIKDY osobní události. Nasazení jen téhle funkce: `--only functions:kalendarProjektor`. Zkouška `npm run test:kalendar`.
 - **`domaProjektor`** (Cloud Function, `functions/src/domaProjektor.ts`, 18. 12. 2026): poslední vzkazy, nákupní seznam a kdo má myčku pro obrazovku „Doma“ ve Fuki Kinu. Stejný klíč jako `kalendarProjektor` (otisk je jen tam). Jen čte, ven jdou zkrácené texty, žádná ID ani kdo co koupil. Nasazení jen téhle funkce: `--only functions:domaProjektor`. Zkouška `npm run test:doma`.
 - Plná synchronizace (tlačítko Synchronizovat → `deviceService.saveUserDevices`) maže zařízení chybějící v Tuya jen podle úplného seznamu (`method: 'automatic'`) a nejvýš max(3, 10 %) naráz — jinak je nechá a stránka Zařízení ukáže hlášení. `get-device-list` při výpadku vrací 502, žádný „nouzový" seznam (ten dřív hrozil smazáním skoro všech zařízení i s místnostmi a nastavením karet).
+
+## Pravidla z noční kontroly 22. 12. 2026
+- **Kdo smí dovnitř, rozhodují jen Firestore pravidla `isFamily()`** (rodinný e-mail + `email_verified`). Každá nová funkce, která něco vrací nebo stojí peníze, musí volajícího ověřit: Netlify `protect()`, callable jako `overRodinu` v `parseRecipeUrl.ts`, Python `check_caller`. Klíče a hesla nikdy do Remote Config — appka ho už nepoužívá a je čitelný bez přihlášení.
+- `familyMembers` smí klient měnit jen v polích `daySummary` a `taskReminder`, `mealOrders` vůbec. Nové pole = nejdřív pravidla.
+- **Zařízení jsou společná pro celou rodinu** — nečíst je s filtrem `userId`. `lastUpdated` = čas MĚŘENÍ (podle něj jede auto-sync), změna nastavení nebo místnosti píše `updatedAt`.
+- **Nákupní seznam se nikdy nepřepisuje celý**: měnit přes `zmenPolozky` (firestoreService), smazané ID drží mapa `smazane`. Kdo čte `items` přímo z databáze (`domaProjektor.ts`, `hlidaneLetaky.ts`), musí použít stejné pravidlo jako `platnePolozky`.
+- **Opakované události se počítají na dvou místech**: `src/utils/recurrenceUtils.ts` a `functions/src/pripominky.ts` (projektor má navíc vlastní `kalendarProjektor.ts`). Měnit obě a pustit `npm run test:opakovani` + `npm run test:kalendar`.
+- Označené svátky: klíč `0000-MM-DD`; starší `YYYY-MM-DD` jsou o den dřív a při čtení se opravují (`oznaceneSvatky.ts`, `denSvatku` v `daySummary.ts`).
+- Push posílá jen `functions/src/posliPush.ts` (sám maže neplatné adresy telefonů).
+- **`netlify.toml` → `ignore`**: změna jen ve funkcích, testech, docs nebo pravidlech web nesestaví. Ruční nasazení po takovém commitu = „Clear cache and deploy site“.
+- Topení se nastavuje tlačítky + a −, posuvník se nevrací (při rolování nastavoval 30 °C).
 
 ## Známé otevřené problémy (neřešit znovu od nuly — viz paměť)
 - Duplicitní push notifikace (řešeno opakovaně, zatím nedořešeno).

@@ -1,6 +1,36 @@
 // src/components/Widgets/Weather/utils/weatherUtils.ts
 import { WEATHER_CONDITIONS, type WeatherAnimation } from '../types';
 
+export type DruhPocasi = 'sunny' | 'cloudy' | 'foggy' | 'rainy' | 'icy' | 'snowy' | 'stormy';
+
+// Kódy počasí weatherapi.com nejdou podle druhu za sebou, proto výčet
+export const druhPocasi = (code: number): DruhPocasi | null => {
+  const mezi = (od: number, az: number) => code >= od && code <= az;
+  if (code === 1087 || mezi(1273, 1282)) return 'stormy';
+  if ([1066, 1114, 1117, 1255, 1258].includes(code) || mezi(1210, 1225)) return 'snowy';
+  // Mrznoucí déšť, plískanice, zmrzlé krupky
+  if ([1069, 1072, 1168, 1171, 1237, 1249, 1252, 1261, 1264].includes(code) || mezi(1198, 1207)) return 'icy';
+  if (code === 1063 || mezi(1150, 1195) || mezi(1240, 1246)) return 'rainy';
+  if ([1030, 1135, 1147].includes(code)) return 'foggy';
+  if (code === 1006 || code === 1009) return 'cloudy';
+  if (code === 1000 || code === 1003) return 'sunny';
+  return null;
+};
+
+// Vzhled pro kódy, které WEATHER_CONDITIONS nezná jednotlivě
+const VZHLED_PODLE_DRUHU: Partial<Record<DruhPocasi, {
+  name: string;
+  emoji: string;
+  gradient: readonly string[];
+  animation: WeatherAnimation['type'];
+}>> = {
+  stormy: WEATHER_CONDITIONS[1273],
+  rainy: WEATHER_CONDITIONS[1180],
+  icy: { name: 'Plískanice', emoji: '🌨️', gradient: ['#4169E1', '#87CEEB'], animation: 'rain' },
+  snowy: { name: 'Sněžení', emoji: '🌨️', gradient: ['#87CEEB', '#E0E0E0'], animation: 'snow' },
+  foggy: { name: 'Mlha', emoji: '🌫️', gradient: ['#87CEEB', '#E0E0E0'], animation: 'fog' },
+};
+
 export class WeatherUtils {
   
   // Převod teploty
@@ -35,7 +65,8 @@ export class WeatherUtils {
 
   // Získání weather condition podle kódu
   static getWeatherCondition(code: number) {
-    return WEATHER_CONDITIONS[code as keyof typeof WEATHER_CONDITIONS] || {
+    const druh = druhPocasi(code);
+    return WEATHER_CONDITIONS[code as keyof typeof WEATHER_CONDITIONS] || (druh && VZHLED_PODLE_DRUHU[druh]) || {
       name: 'Neznámé počasí',
       emoji: '🌈',
       gradient: ['#87CEEB', '#E0E0E0'],

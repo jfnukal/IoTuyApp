@@ -16,6 +16,7 @@ interface SettingsPanelProps {
   section: MenuSection;
   settings: AppSettings;
   onSettingsChange: (settings: AppSettings) => void;
+  onRefreshStatuses: () => Promise<void>;
 }
 
 // Mapování API sekce → klíč v apiStatuses + popis
@@ -58,6 +59,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
   section,
   settings,
   onSettingsChange,
+  onRefreshStatuses,
 }) => {
   const [isRefreshing, setIsRefreshing] = React.useState(false);
 
@@ -66,8 +68,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     try {
       await settingsService.checkAllAPIs();
       await new Promise((resolve) => setTimeout(resolve, 2000));
-      const updatedSettings = await settingsService.loadSettings();
-      onSettingsChange(updatedSettings);
+      await onRefreshStatuses();
     } catch (error) {
       console.error('Chyba při kontrole API:', error);
     } finally {

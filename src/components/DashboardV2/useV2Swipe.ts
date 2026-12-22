@@ -26,12 +26,15 @@ export function useV2Swipe() {
   const startRef     = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
-    /** Vrátí true pokud je nějaký modal otevřený — všechny používají portal do #modal-root. */
+    /** Vrátí true pokud je otevřený nějaký modal s portalem do #modal-root. */
     const isModalOpen = () =>
       (document.getElementById('modal-root')?.childElementCount ?? 0) > 0;
 
     const onTouchStart = (e: TouchEvent) => {
+      startRef.current = null;
       if (isModalOpen()) return; // modal pohltí dotyk sám
+      // Okna s portalem přímo do <body> (nákup, leták, ceny, rozvrh) leží mimo #root
+      if (!document.getElementById('root')?.contains(e.target as Node)) return;
       startRef.current = {
         x: e.touches[0].clientX,
         y: e.touches[0].clientY,

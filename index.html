@@ -20,8 +20,9 @@
 
          window.bezpecnyReload(duvod, volby)
            Obnoví stránku, až (1) svítí displej, (2) nikdo 15 s nesahal na
-           displej a (3) server opravdu odpovídá. Jinak nechá na obrazovce,
-           co tam je, a zkusí to znovu (2 s, 4 s, … nejvýš po 30 s).
+           displej ani nemá rozdělanou práci (viz maPraci) a (3) server
+           opravdu odpovídá. Jinak nechá na obrazovce, co tam je, a zkusí
+           to znovu (2 s, 4 s, … nejvýš po 30 s).
            volby.poChybe  obnova kvůli chybě: nečeká na klid u displeje
                           a po pádech těsně za sebou čeká déle
                           (0 s, 10 s, 30 s, pak 2 min), ať se to netočí.
@@ -44,6 +45,47 @@
         }
         window.addEventListener('pointerdown', dotyk, true);
         window.addEventListener('keydown', dotyk, true);
+
+        // Rozdělaná práce obnovu odloží: otevřené okno (do 2 h od posledního
+        // dotyku) nebo text rozepsaný v políčku (do 2 h od posledního písmene).
+        // Celkem nejdéle 6 h, ať se tablet vždycky nakonec obnoví. Jen textová
+        // políčka — přepínače, posuvníky a čísla nejsou prázdné nikdy.
+        var PRACE_MS = 2 * 60 * 60 * 1000;
+        var ODKLAD_MAX_MS = 6 * 60 * 60 * 1000;
+        var OKNA =
+          '[class*="modal-overlay"], .rform-overlay, .rim-overlay, .rlm-overlay, .event-form-overlay';
+        var psano = [];
+        var posledniPsani = 0;
+        var odkladOd = 0;
+        window.addEventListener(
+          'input',
+          function (e) {
+            dotyk();
+            var p = e.target;
+            if (
+              p.tagName === 'TEXTAREA' ||
+              (p.tagName === 'INPUT' && /^(text|search|email|url|tel)$/.test(p.type))
+            ) {
+              posledniPsani = Date.now();
+              if (psano.indexOf(p) < 0) psano.push(p);
+            }
+          },
+          true
+        );
+        function maPraci() {
+          var ted = Date.now();
+          psano = psano.filter(function (p) {
+            return p.isConnected && p.value.trim();
+          });
+          if (
+            !(psano.length && ted - posledniPsani < PRACE_MS) &&
+            !(ted - posledniDotyk < PRACE_MS && document.querySelector(OKNA))
+          ) {
+            return false;
+          }
+          if (!odkladOd) odkladOd = ted;
+          return ted - odkladOd < ODKLAD_MAX_MS;
+        }
 
         // Kolik obnov kvůli chybě proběhlo těsně za sebou (přežije reload)
         function pocetPadu() {
@@ -101,9 +143,18 @@
           if (!spech && ted - posledniDotyk < KLID_MS) {
             return naplanuj(KLID_MS - (ted - posledniDotyk));
           }
+          if (!spech && maPraci()) return naplanuj(KLID_MS);
           overuji = true;
           serverOdpovida().then(function (ok) {
             overuji = false;
+            // Ověření trvá až 8 s — mezitím mohl displej zhasnout nebo na něj někdo sáhnout
+            if (
+              ok &&
+              (document.hidden ||
+                (!spech && (Date.now() - posledniDotyk < KLID_MS || maPraci())))
+            ) {
+              return naplanuj(KLID_MS);
+            }
             if (ok) {
               console.log('[BezpecnyReload] server odpovídá → obnovuji stránku');
               if (spech) ulozPady(pocetPadu() + 1);
@@ -237,13 +288,13 @@
       rel="icon"
       type="image/webp"
       sizes="192x192"
-      href="/icon-192x192.webp"
+      href="/images/icon-192x192.webp"
     />
     <link
       rel="icon"
       type="image/webp"
       sizes="512x512"
-      href="/icon-512x512.webp"
+      href="/images/icon-512x512.webp"
     />
     <link rel="manifest" href="/manifest.json" />
 

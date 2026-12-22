@@ -58,10 +58,17 @@ messaging.onBackgroundMessage((payload) => {
   );
 });
 
+// Kam ťuknutí vede podle druhu zprávy. Ostatní druhy jen otevřou aplikaci.
+const CIL_KLIKNUTI = {
+  new_sticky_note: '/more',
+  task_reminder: '/more',
+};
+
 // Kliknutí na notifikaci
 self.addEventListener('notificationclick', (event) => {
   console.log('🖱️ Notification clicked:', event);
   event.notification.close();
+  const cil = CIL_KLIKNUTI[event.notification.data?.type];
 
   // Hledej existující okno a zaostři na něj, nebo otevři nové
   event.waitUntil(
@@ -75,12 +82,15 @@ self.addEventListener('notificationclick', (event) => {
             client.url.startsWith(self.location.origin) &&
             'focus' in client
           ) {
+            // Stránku přepne aplikace sama (V2Shell); poslat před focus(),
+            // ten může prohlížeč odmítnout
+            if (cil) client.postMessage({ type: 'otevri-stranku', cesta: cil });
             return client.focus();
           }
         }
-        // Jinak otevři nové okno na hlavní stránce
+        // Jinak otevři nové okno (bez cíle na hlavní stránce)
         if (clients.openWindow) {
-          return clients.openWindow('/'); // <-- Toto je ta klíčová, spolehlivá změna
+          return clients.openWindow(cil || '/'); // <-- Toto je ta klíčová, spolehlivá změna
         }
       })
   );

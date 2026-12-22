@@ -1,5 +1,6 @@
 // src/components/Widgets/Weather/api/weatherAPI.ts
 import { configService } from '../../../../services/configService';
+import { druhPocasi } from '../utils/weatherUtils';
 
 interface WeatherAPIResponse {
   current: {
@@ -31,6 +32,7 @@ interface WeatherAPIResponse {
       };
       hour: Array<{
         time: string;
+        time_epoch: number;
         temp_c: number;
         condition: {
           text: string;
@@ -65,6 +67,7 @@ export interface WeatherData {
   };
   hourly: Array<{
     time: string;
+    timeEpoch: number; // sekundy
     temperature: number;
     condition: string;
     conditionCode: number;
@@ -101,6 +104,7 @@ export interface LocationData {
 class WeatherAPI {
   private readonly BASE_URL = 'https://api.weatherapi.com/v1';
   private apiKey: string | null = null;
+  private komentar: { druh: string; text: string } | null = null;
 
   constructor() {
     // API klíč se načte asynchronně při prvním použití
@@ -142,7 +146,7 @@ class WeatherAPI {
       const response = await fetch(
         `${this.BASE_URL}/forecast.json?key=${apiKey}&q=${encodeURIComponent(
           cityName
-        )}&days=${days}&aqi=no&alerts=yes`
+        )}&days=${days}&aqi=no&alerts=yes&lang=cs`
       );
 
       if (!response.ok) {
@@ -167,7 +171,7 @@ class WeatherAPI {
       const apiKey = await this.ensureApiKey();
 
       const response = await fetch(
-        `${this.BASE_URL}/forecast.json?key=${apiKey}&q=${lat},${lon}&days=${days}&aqi=no&alerts=yes`
+        `${this.BASE_URL}/forecast.json?key=${apiKey}&q=${lat},${lon}&days=${days}&aqi=no&alerts=yes&lang=cs`
       );
 
       if (!response.ok) {
@@ -263,8 +267,10 @@ class WeatherAPI {
         visibility: Math.round(current.vis_km),
         iconUrl: current.condition.icon,
       },
-      hourly: forecast.forecastday[0].hour.map((hour: any) => ({
+      // I zítřek, jinak by večer nezbyly žádné „nejbližší hodiny"
+      hourly: forecast.forecastday.slice(0, 2).flatMap((day: any) => day.hour).map((hour: any) => ({
         time: hour.time,
+        timeEpoch: hour.time_epoch,
         temperature: Math.round(hour.temp_c),
         condition: hour.condition.text,
         conditionCode: hour.condition.code,
@@ -317,6 +323,14 @@ class WeatherAPI {
         '🌩️ Počkej, až bouřka přejde!',
         '🏠 Ideální čas na hraní her doma!',
       ],
+      icy: [
+        '🧊 Pozor, venku může klouzat!',
+        '🌨️ Mrznoucí déšť nebo plískanice, jdi opatrně!',
+      ],
+      foggy: [
+        '🌫️ Mlha! Na silnici opatrně!',
+        '🔦 Venku je špatně vidět, vezmi si něco reflexního!',
+      ],
       hot: [
         '🔥 Horko! Nezapomeň pít hodně vody!',
         '🌡️ Hledej stín a zůstaň v chládku!',
@@ -331,28 +345,19 @@ class WeatherAPI {
       ],
     };
 
-    // Logika pro výběr komentáře podle kódu počasí a teploty
-    if (temperature >= 25) {
-      return comments.hot[Math.floor(Math.random() * comments.hot.length)];
-    } else if (temperature <= 5) {
-      return comments.cold[Math.floor(Math.random() * comments.cold.length)];
-    } else if (conditionCode >= 1000 && conditionCode <= 1003) {
-      return comments.sunny[Math.floor(Math.random() * comments.sunny.length)];
-    } else if (conditionCode >= 1006 && conditionCode <= 1030) {
-      return comments.cloudy[
-        Math.floor(Math.random() * comments.cloudy.length)
-      ];
-    } else if (conditionCode >= 1063 && conditionCode <= 1201) {
-      return comments.rainy[Math.floor(Math.random() * comments.rainy.length)];
-    } else if (conditionCode >= 1204 && conditionCode <= 1282) {
-      return comments.snowy[Math.floor(Math.random() * comments.snowy.length)];
-    } else if (conditionCode >= 1273 && conditionCode <= 1282) {
-      return comments.stormy[
-        Math.floor(Math.random() * comments.stormy.length)
-      ];
-    }
+    // Bouřka, sníh, déšť a mlha mají přednost před teplotou — jinak by se
+    // text o sněhu neukázal nikdy (sněží skoro vždy pod 5 °C)
+    const pocasi = druhPocasi(conditionCode) ?? 'sunny';
+    const sucho = pocasi === 'sunny' || pocasi === 'cloudy';
+    const druh =
+      sucho && temperature >= 25 ? 'hot' : sucho && temperature <= 5 ? 'cold' : pocasi;
 
-    return comments.sunny[0]; // výchozí komentář
+    // Losovat jen při změně počasí, ať text neskáče při každém překreslení
+    if (this.komentar?.druh !== druh) {
+      const texty = comments[druh];
+      this.komentar = { druh, text: texty[Math.floor(Math.random() * texty.length)] };
+    }
+    return this.komentar.text;
   }
 }
 

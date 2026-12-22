@@ -4,7 +4,6 @@ import { firestoreService } from '../../../services/firestoreService';
 import type { DishwasherState } from '../../../types';
 import './DishwasherFAB.css';
 
-const LONG_PRESS_DURATION = 500;
 const UNDO_WINDOW = 5000;
 
 const DishwasherWidget: React.FC = () => {
@@ -14,8 +13,6 @@ const DishwasherWidget: React.FC = () => {
   const [showUndo, setShowUndo] = useState(false);
   const [justDone, setJustDone] = useState(false);
 
-  const longPressTimer = useRef<NodeJS.Timeout | null>(null);
-  const isLongPress = useRef(false);
   const lastActionTime = useRef<number>(0);
   const undoTimer = useRef<NodeJS.Timeout | null>(null);
 
@@ -61,7 +58,7 @@ const DishwasherWidget: React.FC = () => {
 
   // Potvrzení mytí
   const handleComplete = useCallback(async () => {
-    if (!state || updating || isLongPress.current) return;
+    if (!state || updating) return;
     const now = Date.now();
     const isUndo = (now - lastActionTime.current) < UNDO_WINDOW && showUndo;
 
@@ -90,33 +87,6 @@ const DishwasherWidget: React.FC = () => {
     }
   }, [state, updating, showUndo]);
 
-  // Long press handlers (pro budoucí rozšíření)
-  const handlePressStart = useCallback(() => {
-    isLongPress.current = false;
-    longPressTimer.current = setTimeout(() => {
-      isLongPress.current = true;
-    }, LONG_PRESS_DURATION);
-  }, []);
-
-  const handlePressEnd = useCallback(() => {
-    if (longPressTimer.current) {
-      clearTimeout(longPressTimer.current);
-      longPressTimer.current = null;
-    }
-    if (!isLongPress.current) {
-      handleComplete();
-    }
-    setTimeout(() => { isLongPress.current = false; }, 100);
-  }, [handleComplete]);
-
-  const handlePressCancel = useCallback(() => {
-    if (longPressTimer.current) {
-      clearTimeout(longPressTimer.current);
-      longPressTimer.current = null;
-    }
-    isLongPress.current = false;
-  }, []);
-
   if (loading) {
     return (
       <div className="dishwasher-widget loading-state">
@@ -131,14 +101,10 @@ const DishwasherWidget: React.FC = () => {
       <div className="dw-left">
         <div className="dw-label">🍽️ Myčka nádobí</div>
 
+        {/* onClick, ne onTouchEnd: ten přijde i po přejetí prstem (posun, změna stránky) */}
         <button
           className={`dw-main-btn ${updating ? 'updating' : ''} ${justDone ? 'done' : ''}`}
-          onMouseDown={handlePressStart}
-          onMouseUp={handlePressEnd}
-          onMouseLeave={handlePressCancel}
-          onTouchStart={handlePressStart}
-          onTouchEnd={handlePressEnd}
-          onTouchCancel={handlePressCancel}
+          onClick={handleComplete}
           disabled={updating}
         >
           <span className="dw-person-emoji">{state?.nextPersonEmoji || '🍽️'}</span>

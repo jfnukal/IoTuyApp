@@ -75,8 +75,10 @@
 /* ==================== SLOT — GLASSMORPHISM KARTA ==================== */
 .v2-slot {
   background: rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  /* Bez backdrop-filter: rozmazaný plynulý přechod vypadá stejně, ale tablet
+     ho počítal znovu při každém snímku. contain: layout drží, co dělal navíc —
+     position: fixed uvnitř karty (náhled události) se dál vztahuje ke kartě. */
+  contain: layout;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 8px;
   min-width: 0;
@@ -109,6 +111,21 @@
   justify-content: flex-start;
   padding: 0;
 }
+
+/* Ze stejného důvodu bez rozmazání i widgety uvnitř karet
+   (relative + isolation nahrazují to, co backdrop-filter zakládal navíc) */
+.v2-slot .shopping-compact,
+.v2-slot .weather-mini-widget,
+.v2-slot .school-schedule-widget,
+.v2-slot .dishwasher-widget {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  position: relative;
+  isolation: isolate;
+}
+/* Rozmazání kreslilo světlý podklad karty podruhé → přičíst ho k barvě widgetu */
+.v2-slot .shopping-compact   { background: rgba(255, 255, 255, 0.252); }
+.v2-slot .dishwasher-widget  { background: rgba(35, 35, 64, 0.868); }
 
 /* Placeholder label */
 .v2-slot__label {

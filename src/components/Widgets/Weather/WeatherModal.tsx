@@ -448,11 +448,7 @@ const WeatherModal: React.FC<WeatherModalProps> = ({ isOpen, onClose }) => {
                   <h3 className="forecast-title">Nejbližší hodiny</h3>
                   <div className="hourly-compact-list">
                     {primaryWeather?.hourly
-                      .filter((hour: any) => {
-                        const hourTime = new Date(hour.time);
-                        const now = new Date();
-                        return hourTime >= now;
-                      })
+                      .filter((hour: any) => hour.timeEpoch * 1000 >= Date.now())
                       .slice(0, 8)
                       .map((hour: any, index: number) => (
                         <div key={index} className="hourly-compact-item">

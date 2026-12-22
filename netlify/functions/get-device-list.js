@@ -41,7 +41,7 @@ async function getTuyaAccessToken(clientId, clientSecret) {
 
   const response = await axios.get(
     'https://openapi.tuyaeu.com/v1.0/token?grant_type=1',
-    { headers }
+    { headers, signal: AbortSignal.timeout(4000) }
   );
 
   if (!response.data.success) {
@@ -106,6 +106,7 @@ async function getDeviceStatus(deviceId, clientId, clientSecret, accessToken) {
 
   const response = await axios.get(`https://openapi.tuyaeu.com${url}`, {
     headers,
+    signal: AbortSignal.timeout(4000),
   });
 
   if (!response.data.success) {
@@ -164,6 +165,8 @@ async function handler(event, context) {
 
     let automaticDevices = [];
     let usedEndpoint = null;
+    // Neúplný seznam appka uloží, ale nic podle něj nesmaže
+    let complete = true;
 
     for (const url of endpointsToTry) {
       try {
@@ -196,7 +199,7 @@ async function handler(event, context) {
 
           const response = await axios.get(
             `https://openapi.tuyaeu.com${currentUrl}`,
-            { headers }
+            { headers, signal: AbortSignal.timeout(8000) }
           );
 
           if (response.data.success && response.data.result) {
@@ -204,6 +207,11 @@ async function handler(event, context) {
             let devices = Array.isArray(result) ? result : result.list || [];
 
             allDevices = allDevices.concat(devices);
+
+            // Holé pole neříká, jestli je další stránka — přesně plná stránka
+            // tedy může být useknutá
+            const pageSize = Number(/page_size=(\d+)/.exec(url)?.[1]);
+            if (Array.isArray(result) && devices.length === pageSize) complete = false;
 
             // ✅ Kontrola další stránky
             hasMore = result.has_more === true && result.last_row_key;
@@ -239,6 +247,10 @@ async function handler(event, context) {
             endpointError.response?.data?.msg || endpointError.message
           }`
         );
+        // Tuya neodpovídá — další adresy by jen nabíraly čekání
+        if (axios.isCancel(endpointError)) throw endpointError;
+        // Výpadek spojení: další adresa může znát jen část zařízení
+        if (!endpointError.response) complete = false;
       }
     }
 
@@ -252,31 +264,20 @@ async function handler(event, context) {
       console.log('Step 3: Loading status for online devices...');
       const devicesWithStatus = await Promise.all(
           automaticDevices.map(async (device) => {
-              // ✅ DEBUG LOG
-              const isOnline = device.online;
-              const isSub = device.sub;
               const deviceId = device.id || device.device_id;
-              
-              console.log(`🔍 Device: ${device.name}`, {
-                  id: deviceId,
-                  online: isOnline,
-                  sub: isSub,
-                  willFetchStatus: isOnline && !isSub
-              });
-              
+              // Poslední známé hodnoty ze seznamu — prázdný stav by je v appce smazal
+              const knownStatus = Array.isArray(device.status) ? device.status : [];
+
               if (device.online) {
                   try {
-                      console.log(`📡 Fetching status for: ${device.name} (${deviceId})`);
                       const status = await getDeviceStatus(deviceId, clientId, clientSecret, accessToken);
-                      console.log(`✅ Status received for ${device.name}:`, status);
                       return { ...device, status };
                   } catch (error) {
-                      console.log(`❌ Failed to get status for ${device.name}: ${error.message}`);
-                      return { ...device, status: [] };
+                      console.log(`❌ Failed to get status for ${deviceId}: ${error.message}`);
+                      return { ...device, status: knownStatus };
                   }
               }
-              console.log(`⏭️ Skipping status fetch for ${device.name} (offline or sub)`);
-              return { ...device, status: [] };
+              return { ...device, status: knownStatus };
           })
       );
 
@@ -291,7 +292,7 @@ async function handler(event, context) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           success: true,
-          method: 'automatic',
+          method: complete ? 'automatic' : 'partial',
           endpoint_used: usedEndpoint,
           total_devices: automaticDevices.length,
           devices: devicesWithStatus.map(sanitizeDevice),

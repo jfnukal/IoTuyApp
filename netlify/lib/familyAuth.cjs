@@ -203,7 +203,7 @@ function protect(handler, { methods }) {
 
     try {
       const caller = await checkCaller(event);
-      console.log(`🔐 Volá: ${caller.email || caller.sub}`);
+      console.log(`🔐 Volá: ${caller.sub.slice(0, 6)}`); // e-mail do záznamu nepatří
     } catch (error) {
       const statusCode = error instanceof AuthError ? error.statusCode : 503;
       console.warn(`⛔ Odmítnuto (${statusCode}): ${error.message}`);

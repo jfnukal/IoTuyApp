@@ -1,9 +1,14 @@
 const axios = require('axios');
 const crypto = require('crypto');
+const { setMaxListeners } = require('events');
 const { protect } = require('../lib/familyAuth.cjs');
 
+// Na celou dávku. Bez limitu čekala na jedno neodpovídající zařízení tak dlouho,
+// až funkci ukončilo Netlify, a zahodily se i dobré odpovědi ostatních.
+const TUYA_TIMEOUT_MS = 8000;
+
 // Funkce pro získání access tokenu
-async function getTuyaAccessToken(clientId, clientSecret) {
+async function getTuyaAccessToken(clientId, clientSecret, signal) {
   const timestamp = Date.now().toString();
   const nonce = Math.random().toString(36).substring(2, 15);
 
@@ -32,7 +37,7 @@ async function getTuyaAccessToken(clientId, clientSecret) {
 
   const response = await axios.get(
     'https://openapi.tuyaeu.com/v1.0/token?grant_type=1',
-    { headers }
+    { headers, signal }
   );
 
   if (!response.data.success) {
@@ -73,7 +78,7 @@ function createSignatureWithToken(method, url, headers, body, clientSecret) {
 }
 
 // GET na Tuya API podepsaný access tokenem
-async function tuyaGet(url, clientId, clientSecret, accessToken) {
+async function tuyaGet(url, clientId, clientSecret, accessToken, signal) {
   const headers = {
     client_id: clientId,
     access_token: accessToken,
@@ -95,6 +100,7 @@ async function tuyaGet(url, clientId, clientSecret, accessToken) {
 
   const response = await axios.get(`https://openapi.tuyaeu.com${url}`, {
     headers,
+    signal,
   });
 
   if (!response.data.success) {
@@ -106,8 +112,11 @@ async function tuyaGet(url, clientId, clientSecret, accessToken) {
   return response.data.result;
 }
 
-// Tuya kódy „tenhle projekt na to API nemá oprávnění"
-const PERMISSION_CODES = [1106, 28841105];
+// Tuya kód „tenhle projekt na to API nemá oprávnění"
+const API_NOT_ALLOWED = 28841105;
+// „Permission deny" — nemusí jít o celé API, ale jen o jedno zařízení
+// (třeba odebrané z Tuya)
+const PERMISSION_DENY = 1106;
 // Když detail zařízení v projektu nejde, ať se na něj teplá instance funkce
 // neptá u každého zařízení znovu (každý pokus = volání Tuya API navíc)
 let detailNotAllowed = false;
@@ -119,14 +128,16 @@ let detailNotAllowed = false;
 // ruční plná synchronizace. Když detail nejde, spadne to na staré /status.
 // Ven jde JEN status a online: funkce je veřejná a detail obsahuje i
 // local_key, IP a polohu.
-async function getDeviceState(deviceId, clientId, clientSecret, accessToken) {
+async function getDeviceState(deviceId, clientId, clientSecret, accessToken, signal) {
+  let detailDenied = false;
   if (!detailNotAllowed) {
     try {
       const detail = await tuyaGet(
         `/v1.0/devices/${deviceId}`,
         clientId,
         clientSecret,
-        accessToken
+        accessToken,
+        signal
       );
       if (Array.isArray(detail?.status)) {
         return {
@@ -136,7 +147,8 @@ async function getDeviceState(deviceId, clientId, clientSecret, accessToken) {
       }
       console.log(`⚠️ Detail ${deviceId} je bez statusu, zkouším /status`);
     } catch (error) {
-      if (PERMISSION_CODES.includes(error.code)) detailNotAllowed = true;
+      if (error.code === API_NOT_ALLOWED) detailNotAllowed = true;
+      detailDenied = error.code === PERMISSION_DENY;
       console.log(`⚠️ Detail ${deviceId} nevyšel (${error.message}), zkouším /status`);
     }
   }
@@ -145,8 +157,11 @@ async function getDeviceState(deviceId, clientId, clientSecret, accessToken) {
     `/v1.0/devices/${deviceId}/status`,
     clientId,
     clientSecret,
-    accessToken
+    accessToken,
+    signal
   );
+  // K zařízení přístup je, zakázaný je jen detail → platí to pro všechna
+  if (detailDenied) detailNotAllowed = true;
   return { status };
 }
 
@@ -203,7 +218,9 @@ async function handler(event, context) {
     const clientSecret = process.env.TUYA_ACCESS_SECRET.trim();
 
     console.log('Getting access token...');
-    const accessToken = await getTuyaAccessToken(clientId, clientSecret);
+    const signal = AbortSignal.timeout(TUYA_TIMEOUT_MS);
+    setMaxListeners(0, signal); // společný pro až 20 zařízení, jinak Node varuje od 11.
+    const accessToken = await getTuyaAccessToken(clientId, clientSecret, signal);
 
     console.log(`Fetching status for ${deviceIds.length} devices...`);
     
@@ -211,7 +228,7 @@ async function handler(event, context) {
     const results = await Promise.all(
       deviceIds.map(async (deviceId) => {
         try {
-          const { status, online } = await getDeviceState(deviceId, clientId, clientSecret, accessToken);
+          const { status, online } = await getDeviceState(deviceId, clientId, clientSecret, accessToken, signal);
           console.log(`✅ Status for ${deviceId}: OK (online: ${online})`);
           return {
             deviceId,
@@ -234,6 +251,12 @@ async function handler(event, context) {
 
     const successCount = results.filter(r => r.success).length;
     console.log(`Completed: ${successCount}/${deviceIds.length} successful`);
+
+    // Neodpovědělo vůbec nic → chyba, ať to appka zkusí brzy znovu (jinak by
+    // si zařízení zapsala jako právě zkontrolovaná a čekala celý interval)
+    if (successCount === 0 && signal.aborted) {
+      throw new Error('Tuya neodpověděla včas');
+    }
 
     return {
       statusCode: 200,

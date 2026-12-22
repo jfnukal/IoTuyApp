@@ -32,7 +32,7 @@ async function getTuyaAccessToken(clientId, clientSecret) {
 
   const response = await axios.get(
     'https://openapi.tuyaeu.com/v1.0/token?grant_type=1',
-    { headers }
+    { headers, signal: AbortSignal.timeout(4000) }
   );
 
   if (!response.data.success) {
@@ -105,7 +105,8 @@ async function controlDevice(
   const response = await axios.post(
     `https://openapi.tuyaeu.com${url}`,
     { commands },
-    { headers }
+    // Delší než u čtení: příkaz se mohl provést, jen odpověď jde pomalu
+    { headers, signal: AbortSignal.timeout(8000) }
   );
 
   if (!response.data.success) {
@@ -151,7 +152,13 @@ async function handler(event, context) {
     console.log('Getting access token...');
     const accessToken = await getTuyaAccessToken(clientId, clientSecret);
 
-    console.log('Controlling device:', deviceId, 'Commands:', commands);
+    // Bez hodnot — záznam nemá prozrazovat, co je doma zrovna zapnuté
+    console.log(
+      'Controlling device:',
+      deviceId,
+      'Commands:',
+      Array.isArray(commands) ? commands.map((c) => c?.code) : typeof commands
+    );
     const result = await controlDevice(
       deviceId,
       commands,
@@ -181,7 +188,7 @@ async function handler(event, context) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         error: 'Device Control Error',
-        message: error.message,
+        message: axios.isCancel(error) ? 'Tuya neodpověděla včas' : error.message,
         details: error.response?.data,
       }),
     };

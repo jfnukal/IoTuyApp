@@ -2,6 +2,14 @@
   command = "npm run build"
   publish = "dist"
   functions = "netlify/functions"
+  # Kód 0 = sestavení přeskočit: jen když se od posledního sestavení změnily
+  # výhradně soubory mimo web (nový neznámý soubor web sestaví). Stejný commit
+  # i chyba gitu se sestaví vždycky. POZOR: ruční nasazení po přeskočeném commitu
+  # se přeskočí také, protože se porovnává s posledním SESTAVENÝM commitem. Po
+  # změně proměnných v Netlify proto použít „Clear cache and deploy site“ (bez
+  # mezipaměti jsou obě hodnoty stejné, takže se web sestaví).
+  # Uvozovky kolem proměnných nechat: s prázdnou hodnotou by git mlčky vrátil 0.
+  ignore = '''[ "$CACHED_COMMIT_REF" != "$COMMIT_REF" ] && git diff --quiet "$CACHED_COMMIT_REF" "$COMMIT_REF" -- . ":(exclude)functions" ":(exclude)functions-python" ":(exclude)tests" ":(exclude)docs" ":(exclude).claude" ":(exclude)firebase.json" ":(exclude)firestore.rules" ":(exclude)firestore.indexes.json" ":(exclude)AGENTS.md" ":(exclude)CLAUDE.md" ":(exclude)README.md" ":(exclude)TODO.md"'''
 
 [build.environment]
   NODE_VERSION = "20"
@@ -11,6 +19,16 @@
   node_bundler = "esbuild"
   # Zvětšíme timeout pro puppeteer
   
+# Jen základní hlavičky. Cross-Origin-Opener-Policy: same-origin sem nepatří,
+# rozbila by přihlašovací okno Google.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(self), microphone=(self), geolocation=(self)"
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

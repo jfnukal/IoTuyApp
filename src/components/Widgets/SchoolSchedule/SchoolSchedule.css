@@ -130,6 +130,15 @@
   text-align: center;
 }
 
+.schedule-volno {
+  margin: 0 0 15px 0;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.2);
+  font-weight: 700;
+  text-align: center;
+}
+
 /* ==================== LESSONS LIST ==================== */
 .lessons-list {
   display: flex;

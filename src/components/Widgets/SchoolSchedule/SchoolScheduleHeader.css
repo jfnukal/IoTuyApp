@@ -287,6 +287,28 @@
   color: white;
 }
 
+/* Prázdniny / svátek místo hodin */
+.schedule-table .cell-volno {
+  width: 100%;
+  padding: 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.15) !important;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+/* Nepovedené načtení — klepnutím znovu */
+.schedule-load-error {
+  background: rgba(0, 0, 0, 0.25);
+  border: none;
+  border-radius: 6px;
+  color: white;
+  padding: 4px 6px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 /* ==================== ROW COLORS ==================== */
 .row-jarecek .cell-lesson.has-lesson {
   background: rgba(100, 150, 255, 0.5) !important;

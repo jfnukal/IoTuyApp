@@ -27,7 +27,13 @@ export const SchoolScheduleModal: React.FC<SchoolScheduleModalProps> = ({
   initialSchedule,
 }) => {
   const [schedule, setSchedule] = useState<TimetableDay[]>(() => {
-    if (initialSchedule && initialSchedule.length > 0) return initialSchedule;
+    // Vlastní kopie — jinak by se přepisoval rozvrh widgetu a „Zrušit" by nic nevrátilo
+    if (initialSchedule && initialSchedule.length > 0) {
+      return initialSchedule.map(day => ({
+        ...day,
+        lessons: day.lessons.map(lesson => ({ ...lesson })),
+      }));
+    }
     
     // Vytvoř prázdný rozvrh
     return DAYS.map((day, index) => ({

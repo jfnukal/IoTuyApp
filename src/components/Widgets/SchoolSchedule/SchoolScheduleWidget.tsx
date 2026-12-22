@@ -1,11 +1,12 @@
 // src/components/Widgets/SchoolSchedule/SchoolScheduleWidget.tsx
-import React, { useState, useEffect } from 'react';
-import { bakalariAPI } from '../../../api/bakalariAPI';
+import React, { useState, useEffect, useCallback } from 'react';
+import { bakalariAPI, BakalariError } from '../../../api/bakalariAPI';
 import { firestoreService } from '../../../services/firestoreService';
 import type { TimetableDay } from '../../../types/index';
 import './SchoolSchedule.css';
 import { SchoolScheduleModal } from './SchoolScheduleModal';
-import { isSummerBreak } from './holidayMode';
+import { isSummerBreak, volnoVeSkole } from './holidayMode';
+import { bezVolnychKraju, datumDne, jePristiTyden, maPredmet } from './rozvrhLogika';
 import HolidayOverlay from './HolidayOverlay';
 
 const DAYS_OF_WEEK = [
@@ -25,10 +26,12 @@ const SchoolScheduleWidget: React.FC = () => {
   const [selectedDay, setSelectedDay] = useState(new Date().getDay() - 1); // Nastaví aktuální den v týdnu
   const [johankaSchedule, setJohankaSchedule] = useState<TimetableDay[]>([]);
   const [jarecekSchedule, setJarecekSchedule] = useState<TimetableDay[]>([]);
+  const [nacteno, setNacteno] = useState({ johanka: false, jarecek: false });
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const handleSaveSchedule = async (newSchedule: TimetableDay[]) => {
+    const puvodni = jarecekSchedule;
     try {
       const sortedSchedule = newSchedule.map((day) => ({
         ...day,
@@ -39,11 +42,13 @@ const SchoolScheduleWidget: React.FC = () => {
         }),
       }));
 
-      await firestoreService.saveSchedule('jarecek', sortedSchedule);
+      // Ukázat hned: bez internetu se uložení potvrdí, až když se vrátí
       setJarecekSchedule(sortedSchedule); // Uložíme seřazenou verzi
+      await firestoreService.saveSchedule('jarecek', sortedSchedule);
       setIsModalOpen(false);
     } catch (error) {
       console.error('Nepodařilo se uložit Jarečkův rozvrh:', error);
+      setJarecekSchedule(puvodni);
       alert('Chyba: Rozvrh se nepodařilo uložit.');
     }
   };
@@ -63,45 +68,48 @@ const SchoolScheduleWidget: React.FC = () => {
         // Řazení už proběhlo uvnitř getTimetable(), není třeba ho dělat znovu
         await firestoreService.saveSchedule('johanka', freshData);
         setJohankaSchedule(freshData);
+        setNacteno((n) => ({ ...n, johanka: true }));
         alert('Rozvrh pro Johanku byl úspěšně aktualizován.');
       } else {
-        alert('Nepodařilo se načíst nová data z Bakalářů.');
+        alert('Škola zatím rozvrh na toto období nezveřejnila. Zkus to znovu později.');
       }
     } catch (error) {
       console.error('Chyba při manuálním refresh:', error);
-      alert('Došlo k chybě při aktualizaci.');
+      alert(error instanceof BakalariError ? error.message : 'Došlo k chybě při aktualizaci.');
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
-      try {
-        const [johankaData, jarecekData] = await Promise.all([
-          firestoreService.getSchedule('johanka'),
-          firestoreService.getSchedule('jarecek'),
-        ]);
-       
-        setJohankaSchedule(johankaData);
-        setJarecekSchedule(jarecekData);
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    // Každý rozvrh zvlášť, ať výpadek jednoho nezahodí i druhý
+    const [johanka, jarecek] = await Promise.allSettled([
+      firestoreService.getSchedule('johanka'),
+      firestoreService.getSchedule('jarecek'),
+    ]);
+    if (johanka.status === 'fulfilled') setJohankaSchedule(johanka.value);
+    else console.error('Chyba při načítání dat pro widget:', johanka.reason);
+    if (jarecek.status === 'fulfilled') setJarecekSchedule(jarecek.value);
+    else console.error('Chyba při načítání dat pro widget:', jarecek.reason);
+    setNacteno({
+      johanka: johanka.status === 'fulfilled',
+      jarecek: jarecek.status === 'fulfilled',
+    });
 
-        // Automaticky vybere aktuální den v týdnu, pokud je to možné (0 = Po, 4 = Pá)
-        const currentDayIndex = new Date().getDay() - 1;
-        if (currentDayIndex >= 0 && currentDayIndex < 5) {
-          setSelectedDay(currentDayIndex);
-        } else {
-          setSelectedDay(0); // O víkendu zobrazí pondělí
-        }
-      } catch (error) {
-        console.error('Chyba při načítání dat pro widget:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
+    // Automaticky vybere aktuální den v týdnu, pokud je to možné (0 = Po, 4 = Pá)
+    const currentDayIndex = new Date().getDay() - 1;
+    if (currentDayIndex >= 0 && currentDayIndex < 5) {
+      setSelectedDay(currentDayIndex);
+    } else {
+      setSelectedDay(0); // O víkendu zobrazí pondělí
+    }
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   const getSubjectEmoji = (subject: string): string => {
     const emojiMap: { [key: string]: string } = {
@@ -185,7 +193,16 @@ const SchoolScheduleWidget: React.FC = () => {
           </div>
         </div>
         <div className="schedule-error">
-          {selectedKid === 'jarecek' ? (
+          {/* Nenačteno není totéž co prázdné: nabídnout tu „Nastavit rozvrh"
+              by znamenalo přepsat ten pravý */}
+          {!nacteno[selectedKid] ? (
+            <div>
+              <p>Rozvrh se nepodařilo načíst</p>
+              <button className="setup-button" onClick={fetchData}>
+                Zkusit znovu
+              </button>
+            </div>
+          ) : selectedKid === 'jarecek' ? (
             <div>
               <p>Nastavte rozvrh pro Jarečka</p>
               <button
@@ -212,6 +229,13 @@ const SchoolScheduleWidget: React.FC = () => {
   }
 
   const today = currentTimetable[selectedDay];
+  const lessons = today
+    ? selectedKid === 'jarecek' ? bezVolnychKraju(today.lessons) : today.lessons
+    : [];
+  const volno =
+    selectedDay >= 0 && selectedDay < 5
+      ? volnoVeSkole(datumDne(selectedDay, jePristiTyden() ? 7 : 0))
+      : null;
 
   // Plné zobrazení s daty
   return (
@@ -274,15 +298,16 @@ const SchoolScheduleWidget: React.FC = () => {
             <h3 className="schedule-day-title" key={selectedKid + '-title'}> {/* ⬅️ KLÍČ ZDE */}
               {today.dayDescription || DAYS_OF_WEEK[today.dayOfWeek - 1]}
             </h3>
+            {volno && <div className="schedule-volno">{volno}</div>}
             <div className="lessons-list" key={selectedKid + '-list'}> {/* ⬅️ A KLÍČ ZDE */}
-              {today.lessons.map((lesson, index) => (
+              {lessons.map((lesson, index) => (
                 <div key={index} className="lesson-item">
                   <div className="lesson-time">{lesson.begintime}</div>
                   <div className="lesson-details">
                     <span className="lesson-emoji">
-                      {getSubjectEmoji(lesson.subjecttext)}
+                      {maPredmet(lesson) && getSubjectEmoji(lesson.subjecttext)}
                     </span>
-                    <span className="lesson-subject">{lesson.subjecttext}</span>
+                    <span className="lesson-subject">{maPredmet(lesson) ? lesson.subjecttext : '--'}</span>
                   </div>
                   </div>
               ))}

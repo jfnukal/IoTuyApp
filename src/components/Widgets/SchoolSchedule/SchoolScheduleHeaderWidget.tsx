@@ -1,14 +1,15 @@
 // src/components/Widgets/SchoolSchedule/SchoolScheduleHeaderWidget.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { bakalariAPI } from '../../../api/bakalariAPI';
+import { bakalariAPI, BakalariError } from '../../../api/bakalariAPI';
 import { firestoreService } from '../../../services/firestoreService';
 import type { TimetableDay, TimetableLesson } from '../../../types/index';
 import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../../../config/firebase';
+import { auth, db } from '../../../config/firebase';
 import './SchoolScheduleHeader.css';
 import { SchoolScheduleModal } from './SchoolScheduleModal';
-import { isSummerBreak } from './holidayMode';
+import { isSummerBreak, volnoVeSkole } from './holidayMode';
+import { bezVolnychKraju, datumDne, jePristiTyden, maPredmet } from './rozvrhLogika';
 import HolidayOverlay from './HolidayOverlay';
 import { useAktualni } from '../../../hooks/useDnes';
 
@@ -102,39 +103,57 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
   const [selectedDay, setSelectedDay] = useState(cilovyDen);
   const [johankaSchedule, setJohankaSchedule] = useState<TimetableDay[]>([]);
   const [jarecekSchedule, setJarecekSchedule] = useState<TimetableDay[]>([]);
+  const [jarecekNacten, setJarecekNacten] = useState(false);
+  const [chybaNacteni, setChybaNacteni] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
   const [showLunchDetail, setShowLunchDetail] = useState(false);
   const [mealOrders, setMealOrders] = useState<Record<string, Array<{type: string, name: string, price: number}>>>({});
 
-  // Načtení dat
-  useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
-      try {
-        const [johankaData, jarecekData, mealDoc] = await Promise.all([
-          firestoreService.getSchedule('johanka'),
-          firestoreService.getSchedule('jarecek'),
-          getDoc(doc(db, 'mealOrders', 'johanka')),
-        ]);
-        
-        if (mealDoc.exists()) {
-          const data = mealDoc.data();
-          setMealOrders(data.orders || {});
-        }
-        
-        setJohankaSchedule(johankaData);
-        setJarecekSchedule(jarecekData);
-        setSelectedDay(getTargetDayIndex(14));
-      } catch (error) {
-        console.error('Chyba při načítání rozvrhu:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
+  // Načtení dat — každá část zvlášť, ať výpadek jedné nezahodí ostatní
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    const [johanka, jarecek, jidla] = await Promise.allSettled([
+      firestoreService.getSchedule('johanka'),
+      firestoreService.getSchedule('jarecek'),
+      getDoc(doc(db, 'mealOrders', 'johanka')),
+    ]);
+
+    if (jidla.status === 'fulfilled' && jidla.value.exists()) {
+      setMealOrders(jidla.value.data().orders || {});
+    }
+    if (johanka.status === 'fulfilled') setJohankaSchedule(johanka.value);
+    if (jarecek.status === 'fulfilled') {
+      setJarecekSchedule(jarecek.value);
+      setJarecekNacten(true);
+    }
+
+    const chyby = [johanka, jarecek, jidla].filter((v) => v.status === 'rejected');
+    if (chyby.length > 0) console.error('Chyba při načítání rozvrhu:', chyby);
+    setChybaNacteni(chyby.length > 0);
+    setSelectedDay(getTargetDayIndex(14));
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  // Po nepovedeném načtení to zkusit znovu, jakmile se vrátí internet nebo se
+  // rozsvítí displej (když se povedlo, nic dalšího se nečte)
+  useEffect(() => {
+    if (!chybaNacteni || loading || isModalOpen) return;
+    const zkusZnovu = () => {
+      if (document.visibilityState === 'visible') fetchData();
+    };
+    window.addEventListener('online', zkusZnovu);
+    document.addEventListener('visibilitychange', zkusZnovu);
+    return () => {
+      window.removeEventListener('online', zkusZnovu);
+      document.removeEventListener('visibilitychange', zkusZnovu);
+    };
+  }, [chybaNacteni, loading, isModalOpen, fetchData]);
 
   // Ve 14:00 přepnout na zítřek i bez obnovy stránky. Tablet se přes den
   // obnovuje nejdřív po 4 hodinách, takže by jinak ještě dlouho ukazoval
@@ -145,6 +164,7 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
 
   // Uložení Jarečkova rozvrhu
   const handleSaveSchedule = async (newSchedule: TimetableDay[]) => {
+    const puvodni = jarecekSchedule;
     try {
       const sortedSchedule = newSchedule.map((day) => ({
         ...day,
@@ -155,11 +175,13 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
         }),
       }));
 
-      await firestoreService.saveSchedule('jarecek', sortedSchedule);
+      // Ukázat hned: bez internetu se uložení potvrdí, až když se vrátí
       setJarecekSchedule(sortedSchedule);
+      await firestoreService.saveSchedule('jarecek', sortedSchedule);
       setIsModalOpen(false);
     } catch (error) {
       console.error('Nepodařilo se uložit rozvrh:', error);
+      setJarecekSchedule(puvodni);
       alert('Chyba: Rozvrh se nepodařilo uložit.');
     }
   };
@@ -169,8 +191,16 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
     if (!window.confirm('Chcete aktualizovat jídelníček ze strava.cz?')) {
       return;
     }
+    const user = auth.currentUser;
+    if (!user) {
+      alert('Nejdřív se přihlas, jídelníček smí stahovat jen rodina.');
+      return;
+    }
     try {
-      const resp = await fetch('https://europe-west1-iotuyapp.cloudfunctions.net/sync-strava-meals');
+      // Funkce pustí jen přihlášenou rodinu (functions-python/sync-strava-meals)
+      const resp = await fetch('https://europe-west1-iotuyapp.cloudfunctions.net/sync-strava-meals', {
+        headers: { Authorization: `Bearer ${await user.getIdToken()}` },
+      });
       const data = await resp.json();
       if (data.success) {
         setMealOrders(data.orders || {});
@@ -199,24 +229,23 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
       } else {
         /* Prázdný rozvrh není porucha: nejčastěji škola rozvrh na dané období
            ještě nenahrála (Bakaláři na to odpovídají 404 „Rozvrh není pro toto
-           období dostupný“). Skutečná chyba spojení spadne do catch níže. */
+           období dostupný“). Skutečná chyba (BakalariError) spadne do catch níže. */
         alert(
           'Škola zatím rozvrh na toto období nezveřejnila. Zkus to znovu později.'
         );
       }
     } catch (error) {
       console.error('Chyba při refresh:', error);
-      alert('Došlo k chybě při aktualizaci.');
+      alert(error instanceof BakalariError ? error.message : 'Došlo k chybě při aktualizaci.');
     } finally {
       setLoading(false);
     }
   };
 
   // Časy pouze pro jedno dítě
-  const getTimesForKid = (schedule: TimetableDay[]): string[] => {
-    const day = schedule[selectedDay];
-    if (!day) return [];
-    return day.lessons
+  const getTimesForKid = (lessons: TimetableLesson[] | undefined): string[] => {
+    if (!lessons) return [];
+    return lessons
       .map(l => l.begintime)
       .sort((a, b) => parseInt(a.replace(':', ''), 10) - parseInt(b.replace(':', ''), 10));
   };
@@ -227,20 +256,8 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
     return lessons.find(l => l.begintime === time) || null;
   };
 
-  // Získání data pro vybraný den (Po=0 ... Pá=4)
-  const getDateForDay = (dayIndex: number): string => {
-    const now = new Date();
-    const currentDayOfWeek = now.getDay(); // 0=Ne, 1=Po ... 6=So
-    const mondayOffset = currentDayOfWeek === 0 ? -6 : 1 - currentDayOfWeek;
-    const monday = new Date(now);
-    monday.setDate(now.getDate() + mondayOffset);
-    const targetDate = new Date(monday);
-    targetDate.setDate(monday.getDate() + dayIndex);
-    const yyyy = targetDate.getFullYear();
-    const mm = String(targetDate.getMonth() + 1).padStart(2, '0');
-    const dd = String(targetDate.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
-  };
+  // Od pátku 14:00 do neděle ukazujeme pondělí PŘÍŠTÍHO týdne (viz getTargetDayIndex)
+  const posunDni = useAktualni(() => (jePristiTyden(14) ? 7 : 0));
 
   // Kontrola zda existují vůbec nějaká jídla
   const hasMeals = Object.keys(mealOrders).length > 0;
@@ -254,7 +271,7 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
     return d - 1; // 0=Po, 4=Pá
   });
   const hasTodaySnack = todayActualIndex >= 0
-    ? (mealOrders[getDateForDay(todayActualIndex)] || []).some(m => m.type === 'Svačina')
+    ? (mealOrders[datumDne(todayActualIndex)] || []).some(m => m.type === 'Svačina')
     : false;
 
   // Emoji pro předmět
@@ -311,10 +328,13 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
     );
   }
 
-  const jarTimes = getTimesForKid(jarecekSchedule);
-  const johTimes = getTimesForKid(johankaSchedule);
   const johankaDay = johankaSchedule[selectedDay];
   const jarecekDay = jarecekSchedule[selectedDay];
+  // O prázdninách a svátcích místo hodin jen nápis; jména (úprava rozvrhu,
+  // jídelníček) zůstávají
+  const volno = volnoVeSkole(datumDne(selectedDay, posunDni));
+  const jarTimes = volno ? [] : getTimesForKid(jarecekDay && bezVolnychKraju(jarecekDay.lessons));
+  const johTimes = volno ? [] : getTimesForKid(johankaDay?.lessons);
 
   return (
     <div className="school-schedule-widget compact">
@@ -351,6 +371,12 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
         </div>
       </div>
 
+      {chybaNacteni && (
+        <button className="schedule-load-error" onClick={fetchData}>
+          ⚠️ Něco se nepodařilo načíst — zkusit znovu
+        </button>
+      )}
+
       {/* Horizontální tabulka */}
       <div className="schedule-table-wrapper">
       <table className="schedule-table">
@@ -365,14 +391,20 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
             <tr className="row-jarecek">
               <td 
                 className="cell-kid clickable"
-                onClick={() => setIsModalOpen(true)}
+                onClick={() => {
+                  // Nenačtený rozvrh neotvírat: uložením prázdného by se ten pravý přepsal
+                  if (jarecekNacten) setIsModalOpen(true);
+                  else fetchData();
+                }}
                 title="Klikni pro úpravu rozvrhu"
               >
                 <span className="kid-icon">👦</span>
                 <span className="kid-name">JAR</span>
               </td>
+              {volno && <td className="cell-volno">{volno}</td>}
               {jarTimes.map(time => {
-                const lesson = getLessonAtTime(jarecekDay?.lessons, time);
+                const nalezena = getLessonAtTime(jarecekDay?.lessons, time);
+                const lesson = maPredmet(nalezena) ? nalezena : null; // volná hodina = „--"
                 const cellId = `jar-${time}`;
                 return (
                   <td 
@@ -430,8 +462,10 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
                   )}
                 </div>
               </td>
+              {volno && <td className="cell-volno">{volno}</td>}
               {johTimes.map(time => {
-                const lesson = getLessonAtTime(johankaDay?.lessons, time);
+                const nalezena = getLessonAtTime(johankaDay?.lessons, time);
+                const lesson = maPredmet(nalezena) ? nalezena : null; // volná hodina = „--"
                 const cellId = `joh-${time}`;
                 return (
                   <td 
@@ -493,7 +527,8 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
 
             <div className="lunch-week-days">
               {[0,1,2,3,4].map(dayIdx => {
-                const date = getDateForDay(dayIdx);
+                const date = datumDne(dayIdx, posunDni);
+                const [, mesic, den] = date.split('-').map(Number);
                 const meals = mealOrders[date] || [];
                 const daySnack = meals.find(m => m.type === 'Svačina');
                 const dayLunch = meals.find(m => m.type.toLowerCase().startsWith('oběd'));
@@ -505,7 +540,7 @@ const SchoolScheduleHeaderWidget: React.FC = () => {
                     className={`lunch-day-card ${isToday ? 'lunch-day-card--today' : ''} ${!meals.length ? 'lunch-day-card--empty' : ''}`}
                   >
                     <div className="lunch-day-label">
-                      {DAYS_SHORT[dayIdx]}
+                      {DAYS_SHORT[dayIdx]} {den}. {mesic}.
                       {isToday && <span className="lunch-day-today-dot" />}
                     </div>
 

@@ -26,6 +26,9 @@ interface CachedTimetable {
     cachedAt: string;
 }
 
+/** Rozvrh se nepodařilo stáhnout. Zpráva je určená přímo rodině. */
+export class BakalariError extends Error {}
+
 class BakalariAPI {
   private accessToken: string | null = null;
   private tokenExpiry: number = 0;
@@ -130,6 +133,7 @@ class BakalariAPI {
     }
   }
   
+  /** Prázdné pole = škola rozvrh nezveřejnila; výpadek vyhodí BakalariError. */
   public async getTimetable(forceRefresh = false): Promise<TimetableDay[]> {
     await this.ensureConfig();
   
@@ -144,7 +148,11 @@ class BakalariAPI {
     }
   
     const hasToken = await this.ensureValidToken();
-    if (!hasToken) throw new Error('Login failed');
+    if (!hasToken) {
+      throw new BakalariError(
+        'Do Bakalářů se teď nedaří přihlásit. Zkontroluj internet a zkus to za chvíli znovu.'
+      );
+    }
 
     await this.logUserInfo();
 
@@ -157,6 +165,7 @@ class BakalariAPI {
          a pak pondělí příštího — jakmile škola rozvrh nahraje, appka ho
          chytí sama, bez zásahu. */
       if (!response.ok) {
+        const stavy = [response.status];
         console.warn(
           `Bakaláři rozvrh (aktuální týden): stav ${response.status}, odpověď: ${await this.textOdpovedi(response)}`
         );
@@ -171,8 +180,20 @@ class BakalariAPI {
             response = zaloha;
             break;
           }
+          stavy.push(zaloha.status);
           console.warn(
             `Bakaláři rozvrh (${datum}): stav ${zaloha.status}, odpověď: ${await this.textOdpovedi(zaloha)}`
+          );
+        }
+
+        // Token mohla škola zneplatnit dřív, než vypršel → příště přihlásit znovu
+        if (stavy.includes(401)) this.accessToken = null;
+
+        // „Nezveřejněno" je jen 404 na všechno, cokoli jiného je porucha
+        const porucha = stavy.find((stav) => stav !== 404);
+        if (!response.ok && porucha) {
+          throw new BakalariError(
+            `Bakaláři teď neodpovídají správně (chyba ${porucha}). Zkus to za chvíli znovu.`
           );
         }
 
@@ -190,7 +211,10 @@ class BakalariAPI {
       return timetable;
     } catch (error) {
       console.error('Bakaláři timetable error:', error);
-      return [];
+      if (error instanceof BakalariError) throw error;
+      throw new BakalariError(
+        'Spojení s Bakaláři selhalo. Zkontroluj internet a zkus to za chvíli znovu.'
+      );
     }
   }
 

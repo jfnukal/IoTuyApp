@@ -1,7 +1,8 @@
 # Rozvrh hodin a školní strava — jak to funguje
 
 Technický popis dvou propojených částí dashboardu: **rozvrhu hodin obou dětí** a **jídelníčku ze strava.cz**.
-Psáno jako podklad pro práci v jiné session — popisuje stav k srpnu 2026.
+Psáno jako podklad pro práci v jiné session — popisuje stav k srpnu 2026,
+části o ověření volajícího, prázdninách a prázdné odpovědi k 22. 12. 2026.
 
 > ⚠️ Repo je veřejné. V tomto dokumentu nejsou žádné přihlašovací údaje, čísla jídelny ani jména škol —
 > jen názvy polí, kde tyto hodnoty leží (skutečné hodnoty jsou ve Firestore `appConfig/apiKeys`).
@@ -84,8 +85,7 @@ Samotné `getTimetable()` do Firestore **nezapisuje**. Zápis dělá až widget 
 `bakalariAPI.getTimetable(true)` → `firestoreService.saveSchedule('johanka', data)`.
 
 ### Chování při chybě
-Selhání loginu i stažení jen zaloguje do konzole a vrátí `[]` — widget pak ukáže prázdný rozvrh
-a uživatel dostane `alert('Nepodařilo se načíst data z Bakalářů.')`.
+Výpadek se od „škola rozvrh nezveřejnila" rozlišuje a uložený rozvrh se prázdným nepřepíše.
 
 ## 1.3 Jaroslav — ruční rozvrh
 
@@ -113,9 +113,8 @@ Tohle je ten hlavní, který rodina vidí denně.
   *(Při změně názvu předmětu v Bakalářích je nutné doplnit mapu.)*
 - Klik na buňku ukáže tooltip s plným názvem předmětu.
 - **Dvě tlačítka refresh:** 🔄 rozvrh z Bakalářů, 🍽️ jídelníček ze strava.cz. Obě s `window.confirm`.
-- **Prázdninový režim:** `holidayMode.ts` obsahuje konstantu `SUMMER_BREAK_UNTIL`
-  (aktuálně `2026-08-25`). Dokud je dnešek dřív, místo rozvrhu se vykreslí `HolidayOverlay`.
-  Datum se musí každý rok ručně posunout.
+- **Prázdninový režim:** seznam `PRAZDNINY` v `holidayMode.ts`. O prázdninách a svátcích se místo
+  hodin ukáže, co je a do kdy. Jarní prázdniny chybí (každý okres je má jindy), doplňují se ručně.
 
 **B) `SchoolScheduleWidget.tsx`** — plná verze na podstránce „Více" (`MorePage.tsx`).
 
@@ -185,7 +184,7 @@ Dokument `mealOrders/johanka` — celý se **přepíše** (`set`, ne `merge`):
 ```
 
 Funkce zároveň totéž vrátí v odpovědi jako
-`{success, orderedDays, totalMeals, balance, orders}`.
+`{success, orderedDays, totalMeals, orders}` (bez zůstatku). Prázdná odpověď ze strava.cz se neukládá.
 
 ## 2.4 Jak se jídelníček zobrazuje
 
@@ -198,8 +197,8 @@ Vše v `SchoolScheduleHeaderWidget.tsx`, načítá se **jednorázově při mount
 - **Klik na ikonu** otevře přes portál týdenní přehled: pět karet Po–Pá, u každé zvlášť
   řádek Svačina a řádek Oběd. Oběd se pozná podle `type` začínajícího na „oběd"
   (kvůli variantám „Oběd 1", „Oběd 2"). Chybějící jídlo se kreslí jako `—`.
-- **Datum pro kartu** počítá `getDateForDay(dayIndex)` — vždy z **aktuálního týdne**
-  (pondělí = základ). Klíč do `orders` je `YYYY-MM-DD`.
+- **Datum pro kartu:** o víkendu a v pátek odpoledne už příští týden, jinak aktuální.
+  Klíč do `orders` je `YYYY-MM-DD`.
 - **Tlačítko 🍽️** zavolá funkci, po úspěchu přepíše stav z odpovědi a ukáže alert
   s počtem objednaných dnů.
 
@@ -208,10 +207,8 @@ Vše v `SchoolScheduleHeaderWidget.tsx`, načítá se **jednorázově při mount
 # ČÁST 3 — Slabiny a rizika (důležité při úpravách)
 
 ## Bezpečnost
-1. **Endpoint `sync-strava-meals` je veřejný a bez ověření** (`ingress: ALLOW_ALL`, žádná autentizace).
-   Kdokoli, kdo zná URL — a ta je v **veřejném** repozitáři — může spustit synchronizaci
-   a v odpovědi dostane **celý jídelníček i zůstatek na kontě**. Doporučeno: přidat kontrolu
-   Firebase ID tokenu, nebo funkci volat jen ze serveru.
+1. `sync-strava-meals` pouští jen přihlášenou rodinu (Firebase ID token + pravidla Firestore),
+   postup a nasazení viz `functions-python/sync-strava-meals/README.md`.
 2. Heslo do strava.cz i do Bakalářů leží ve Firestore `appConfig/apiKeys` v čitelné podobě.
    Od července 2026 je čtení omezené allowlistem rodinných e-mailů ve `firestore.rules`.
 3. Bakaláři se volají **přímo z prohlížeče** — heslo se posílá z klienta a je vidět
@@ -222,17 +219,14 @@ Vše v `SchoolScheduleHeaderWidget.tsx`, načítá se **jednorázově při mount
    Nabízí se naplánovaná Cloud Function (např. neděle večer + středa).
 5. **Strava je jen pro Johanku** — `mealOrders/johanka` je natvrdo, pro druhé dítě
    by bylo potřeba parametrizovat (jiné přihlášení = jiný účet strava.cz).
-6. **Jídelníček přepisuje celý dokument.** Když synchronizace proběhne o prázdninách nebo
-   při chybě přihlášení, přepíše existující data prázdným objektem. Chybí ochrana
-   „nepřepisuj neprázdné prázdným".
+6. *(vyřešeno 22. 12. 2026: prázdná odpověď uložený jídelníček nepřepíše)*
 7. **Widgety nemají živé Firestore subskripce** — po změně na jiném zařízení je nutný reload.
    (Je to v rozporu s pravidlem projektu, že V2 widgety mají mít vlastní subskripce.)
 8. **Mapy emoji a zkratek předmětů jsou natvrdo v komponentě** — nový nebo přejmenovaný
    předmět se zobrazí jako 📚 + tři písmena.
 9. **Pevné časy hodin Jaroslava** (5 hodin, konstanta `HOURS`) — jiný počet hodin nebo
    jiné zvonění vyžaduje zásah do kódu.
-10. **Prázdninový režim je ruční konstanta** (`SUMMER_BREAK_UNTIL`), po prázdninách
-    se musí každý rok přepsat.
+10. **Prázdniny jsou seznam v kódu** (`PRAZDNINY` v `holidayMode.ts`), na každý školní rok se musí doplnit.
 11. **`date` u ručního rozvrhu je datum vytvoření**, ne datum dne v týdnu — pro Jaroslava
     tedy nedává smysl a nedá se z něj počítat.
 

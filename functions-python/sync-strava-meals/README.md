@@ -31,10 +31,33 @@ funkce ze složky `functions/`). Nasazuje se samostatně přes gcloud:
 gcloud functions deploy sync-strava-meals \
   --gen2 --runtime=python312 --region=europe-west1 \
   --source=. --entry-point=sync_strava_meals \
-  --trigger-http --allow-unauthenticated \
+  --trigger-http --allow-unauthenticated --max-instances=1 \
   --project=iotuyapp
 ```
 
-> ⚠️ `--allow-unauthenticated` je současný (zděděný) stav a je to bezpečnostní slabina:
-> endpoint vrací jídelníček i zůstatek na kontě komukoli, kdo zná URL, a ta je ve veřejném repu.
-> Při příští úpravě přidat ověření Firebase ID tokenu.
+`gcloud` na domácím PC není — příkaz pustit v Google Cloud Shellu ve složce s tímhle zdrojákem
+(nebo si `gcloud` nainstalovat).
+
+**Pořadí při změně přihlašování: nejdřív funkce, hned potom web** (push → Netlify). Stará funkce
+nepovoluje hlavičku `Authorization`, takže by prohlížeč volání z nového webu zablokoval. Mezi oběma
+kroky (a na stránkách otevřených ještě před nasazením, dokud se neobnoví) nejde jen ruční
+tlačítko 🍽️; uložený jídelníček se zobrazuje dál.
+
+Kontrola po nasazení: adresa otevřená v prohlížeči bez přihlášení musí vrátit `401 Chybí přihlášení`.
+
+## Kdo smí funkci volat
+
+Jen přihlášený člen rodiny — stejný postup jako `netlify/lib/familyAuth.cjs`, a to dřív, než se
+načtou hesla nebo zavolá strava.cz:
+
+1. klient pošle Firebase ID token v hlavičce `Authorization: Bearer …`, funkce ověří podpis,
+   platnost a projekt,
+2. s tím tokenem zkusí přečíst `appSettings/main` → rozhodnou Firestore pravidla `isFamily()`.
+
+Odmítnutí: `401` (chybí / neplatné přihlášení), `403` (cizí účet), `503` (Google teď neodpovídá).
+`--allow-unauthenticated` v příkazu musí zůstat: prohlížeč neumí ověření Google Cloudu, volajícího
+kontroluje funkce sama. CORS je povolený jen pro rodinný web a jeho náhledy na Netlify, z `localhost`
+tlačítko nefunguje.
+
+Zůstatek na kontě se ukládá jen do Firestore, v odpovědi není. Když strava.cz nepošle žádná jídla,
+uložený jídelníček se nepřepíše.

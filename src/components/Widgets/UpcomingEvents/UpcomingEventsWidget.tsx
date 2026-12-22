@@ -5,6 +5,7 @@ import { useAuth } from '../../../contexts/AuthContext';
 import { useCalendar } from '../Calendar/CalendarProvider';
 import { useWidgetSettings } from '../../../hooks/useWidgetSettings';
 import { useDnes } from '../../../hooks/useDnes';
+import { casVeDni } from '../../../utils/recurrenceUtils';
 
 // 🚀 Lazy loading pro CalendarModal - načte se až když uživatel otevře modál
 const CalendarModal = lazy(() => import('../Calendar/CalendarModal'));
@@ -63,11 +64,14 @@ const UpcomingEventsWidget: React.FC<UpcomingEventsWidgetProps> = ({
     const loadEvents = () => {
       const today = new Date();
       const events: Array<CalendarEventData & { displayDate: Date }> = [];
+      // Vícedenní událost jen jednou, jinak by tábor zabral skoro celý seznam
+      const zarazene = new Set<string>();
 
       // Načti dnešní události (filtruj typ "personal")
       const todayEvents = getEventsByDate(today);
       todayEvents.forEach((event) => {
         if (event.type !== 'personal') {
+          zarazene.add(event.id);
           events.push({ ...event, displayDate: today });
         }
       });
@@ -79,7 +83,8 @@ const UpcomingEventsWidget: React.FC<UpcomingEventsWidgetProps> = ({
         const dayEvents = getEventsByDate(date);
         dayEvents.forEach((event) => {
           // Filtruj typ "personal"
-          if (event.type !== 'personal') {
+          if (event.type !== 'personal' && !zarazene.has(event.id)) {
+            zarazene.add(event.id);
             events.push({ ...event, displayDate: date });
           }
         });
@@ -273,7 +278,7 @@ const UpcomingEventsWidget: React.FC<UpcomingEventsWidgetProps> = ({
                         <div className="event-icon">{getEventIcon(event)}</div>
                         <div className="event-details">
                           <h5 className="event-title">{event.title}</h5>
-                          {event.time && (
+                          {casVeDni(event, event.displayDate) && (
                             <span className="event-time">⏰ {event.time}</span>
                           )}
                         </div>
@@ -322,7 +327,7 @@ const UpcomingEventsWidget: React.FC<UpcomingEventsWidgetProps> = ({
                                 {formatDate(event.displayDate, 'DD.MM')} -{' '}
                                 {formatDate(event.displayDate, 'WEEKDAY')}
                               </span>
-                              {event.time && (
+                              {casVeDni(event, event.displayDate) && (
                                 <span className="event-time">
                                   ⏰ {event.time}
                                 </span>
@@ -367,7 +372,7 @@ const UpcomingEventsWidget: React.FC<UpcomingEventsWidgetProps> = ({
                     <span className="new-event-title">{event.title}</span>
                     <span className="new-event-date">
                       {formatDate(event.displayDate, 'DD.MM')}{' '}
-                      {event.time && `v ${event.time}`}
+                      {casVeDni(event, event.displayDate) && `v ${event.time}`}
                     </span>
                   </div>
                 </div>
@@ -442,7 +447,7 @@ const UpcomingEventsWidget: React.FC<UpcomingEventsWidgetProps> = ({
               })()}
 
               {/* Čas */}
-              {previewEvent.time && (
+              {previewEvent.time && !previewEvent.isAllDay && (
                 <div className="preview-row">
                   <span className="preview-label">⏰ Čas:</span>
                   <span className="preview-value">

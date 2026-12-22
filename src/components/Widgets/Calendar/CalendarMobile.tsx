@@ -3,6 +3,12 @@ import { useCalendar } from './CalendarProvider';
 import type { CalendarEventData, FamilyMember } from '../../../types/index';
 import RecurringEditDialog, { type RecurringEditAction } from './RecurringEditDialog';
 import EventForm from './EventForm';
+import {
+  ohlasNeulozeno,
+  radaUdalosti,
+  smazVyskyt,
+} from './utils/opakovaneUdalosti';
+import { casVeDni } from '../../../utils/recurrenceUtils';
 import './styles/CalendarMobile.css';
 
 interface CalendarMobileProps {
@@ -17,6 +23,7 @@ const CalendarMobile: React.FC<CalendarMobileProps> = ({
   const {
     currentDate,
     setCurrentDate,
+    events,
     getEventsByDate,
     getHolidayByDate,
     getNamedayByDate,
@@ -32,6 +39,8 @@ const CalendarMobile: React.FC<CalendarMobileProps> = ({
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEventData | null>(null);
+  // U opakované události celá řada, viz CalendarModal
+  const [formEvent, setFormEvent] = useState<CalendarEventData | null>(null);
   const [formDate, setFormDate] = useState<Date>(new Date());
   
   // Ref pro scrollování
@@ -88,12 +97,14 @@ const CalendarMobile: React.FC<CalendarMobileProps> = ({
 
   const handleAddEvent = (date: Date) => {
     setSelectedEvent(null);
+    setFormEvent(null);
     setFormDate(date);
     setIsFormOpen(true);
   };
 
   const handleEditEvent = (event: CalendarEventData) => {
     setSelectedEvent(event);
+    setFormEvent(radaUdalosti(events, event));
     setFormDate(new Date(event.date));
     setIsFormOpen(true);
   };
@@ -106,7 +117,10 @@ const CalendarMobile: React.FC<CalendarMobileProps> = ({
 
   const handleSaveEvent = (eventData: Partial<CalendarEventData>) => {
     if (selectedEvent) {
-      updateEvent(selectedEvent.id, eventData);
+      updateEvent(
+        selectedEvent.originalEventId || selectedEvent.id,
+        eventData
+      ).catch(ohlasNeulozeno);
     } else {
       const finalDate = eventData.date
         ? new Date(eventData.date).toISOString().split('T')[0]
@@ -118,7 +132,7 @@ const CalendarMobile: React.FC<CalendarMobileProps> = ({
         ...eventData,
         date: finalDate,
       };
-      addEvent(newEventPayload);
+      addEvent(newEventPayload).catch(ohlasNeulozeno);
     }
     setIsFormOpen(false);
   };
@@ -134,14 +148,13 @@ const CalendarMobile: React.FC<CalendarMobileProps> = ({
     }
   };
 
-  const handleDeleteDialogSelect = async (action: RecurringEditAction) => {
+  const handleDeleteDialogSelect = (action: RecurringEditAction) => {
      const { event } = deleteDialog;
      if (action === 'cancel' || !event) {
        setDeleteDialog({ isOpen: false, event: null });
        return;
      }
-     const originalEventId = event.originalEventId || event.id;
-     if(action === 'all') deleteEvent(originalEventId);
+     smazVyskyt(action, event, events, updateEvent, deleteEvent);
      setDeleteDialog({ isOpen: false, event: null });
      setIsFormOpen(false);
   };
@@ -269,7 +282,7 @@ const CalendarMobile: React.FC<CalendarMobileProps> = ({
                           onClick={() => handleEditEvent(event)}
                         >
                           <div className="event-time">
-                            {event.isAllDay ? 'Celý den' : event.time}
+                            {casVeDni(event, date) || 'Celý den'}
                           </div>
                           <div className="event-content">
                             <div className="event-title">{event.title}</div>
@@ -298,7 +311,7 @@ const CalendarMobile: React.FC<CalendarMobileProps> = ({
 
       {isFormOpen && (
         <EventForm
-          event={selectedEvent}
+          event={formEvent}
           date={formDate}
           familyMembers={familyMembers}
           onSave={handleSaveEvent}

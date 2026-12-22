@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useCalendar } from '../components/Widgets/Calendar/CalendarProvider';
+import { useDnes } from './useDnes';
 import type { FamilyMember } from '../types';
 
 // SMAZÁNO: Starý a nefunkční import
@@ -9,8 +10,8 @@ import type { FamilyMember } from '../types';
 
 export const useFamilyEvents = (familyMembers: FamilyMember[]) => {
   // ZMĚNA: Přidali jsme si 'isNamedayMarked', abychom se mohli ptát na označené dny
-  const { formatDate, getNamedayByDate, isSameDay, isNamedayMarked } =
-    useCalendar();
+  const { formatDate, getNamedayByDate, isNamedayMarked } = useCalendar();
+  useDnes(); // po půlnoci překreslit
   const [currentInfoIndex, setCurrentInfoIndex] = useState(0);
 
   const today = new Date();
@@ -52,8 +53,12 @@ export const useFamilyEvents = (familyMembers: FamilyMember[]) => {
     .slice(0, 3);
 
   // --- Logika pro narozeniny (zůstává stejná) ---
+  // Jen den a měsíc, rok narození se s letoškem nikdy neshodne
   const birthdaysToday = familyMembers.filter(
-    (member) => member.birthday && isSameDay(new Date(member.birthday), today)
+    (member) =>
+      member.birthday &&
+      new Date(member.birthday).getDate() === today.getDate() &&
+      new Date(member.birthday).getMonth() === today.getMonth()
   );
 
   // --- Rotující informace v záhlaví (zůstává stejná) ---

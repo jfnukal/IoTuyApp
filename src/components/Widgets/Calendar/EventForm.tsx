@@ -11,6 +11,17 @@ import ReminderSelector from './ReminderSelector';
 import RecipientSelector from '../../Notifications/RecipientSelector';
 import RecurrenceSelector from './RecurrenceSelector';
 import './styles/RecurrenceSelector.css';
+import { formatDateKey, platneDatum } from '../../../utils/recurrenceUtils';
+
+// U starších událostí je v endDate i Timestamp nebo 'NaN-NaN-NaN' — to se bere,
+// jako by žádné „datum do" neměly, a uložením se to opraví.
+const konecZUdalosti = (event: CalendarEventData) => {
+  const konec = platneDatum(event.endDate);
+  return {
+    isMultiDay: !!konec && konec > event.date,
+    endDate: konec ? new Date(konec + 'T00:00:00') : null,
+  };
+};
 
 interface EventFormProps {
   event: CalendarEventData | null;
@@ -71,8 +82,7 @@ const EventForm: React.FC<EventFormProps> = ({
         icon: event.icon || '',
         reminders: event.reminders || [],
         isAllDay: event.isAllDay || false,
-        isMultiDay: !!event.endDate,
-        endDate: event.endDate ? new Date(event.endDate + 'T00:00:00') : null,
+        ...konecZUdalosti(event),
         reminderRecipients: event.reminderRecipients || [],
         recurring: event.recurring || null,
       };
@@ -126,8 +136,7 @@ const EventForm: React.FC<EventFormProps> = ({
         icon: event.icon || '',
         reminders: event.reminders || [],
         isAllDay: event.isAllDay || false,
-        isMultiDay: !!event.endDate,
-        endDate: event.endDate ? new Date(event.endDate + 'T00:00:00') : null,
+        ...konecZUdalosti(event),
         reminderRecipients: event.reminderRecipients || [],
         recurring: event.recurring || null,
       });
@@ -138,34 +147,17 @@ const EventForm: React.FC<EventFormProps> = ({
     e.preventDefault();
     if (!formData.title.trim()) return;
 
-    // ✅ Vytvoř objekt s daty
+    // ✅ Vytvoř objekt s daty (isMultiDay je jen pomůcka formuláře)
+    const { isMultiDay, ...data } = formData;
     const eventData: any = {
-      ...formData,
-      date: `${formData.date.getFullYear()}-${(formData.date.getMonth() + 1)
-        .toString()
-        .padStart(2, '0')}-${formData.date
-        .getDate()
-        .toString()
-        .padStart(2, '0')}`,
+      ...data,
+      date: formatDateKey(formData.date),
+      // null i prázdný čas při úpravě přepíšou starou hodnotu
+      endDate:
+        isMultiDay && formData.endDate ? formatDateKey(formData.endDate) : null,
+      time: formData.isAllDay ? '' : formData.time,
+      endTime: formData.isAllDay ? '' : formData.endTime,
     };
-
-    // ✅ Přidej endDate pouze pokud existuje
-    if (formData.isMultiDay && formData.endDate) {
-      eventData.endDate = `${formData.endDate.getFullYear()}-${(
-        formData.endDate.getMonth() + 1
-      )
-        .toString()
-        .padStart(2, '0')}-${formData.endDate
-        .getDate()
-        .toString()
-        .padStart(2, '0')}`;
-    }
-
-    // ✅ Přidej time a endTime pouze pokud NENÍ celodenní
-    if (!formData.isAllDay) {
-      if (formData.time) eventData.time = formData.time;
-      if (formData.endTime) eventData.endTime = formData.endTime;
-    }
 
     // ✅ Přidej reminderRecipients (pole ID členů, kteří dostanou připomínku)
     if (formData.reminderRecipients && formData.reminderRecipients.length > 0) {
@@ -234,60 +226,6 @@ const EventForm: React.FC<EventFormProps> = ({
   // ✅ POMOCNÁ FUNKCE: Nastaví příjemce připomínek
   const handleRecipientsChange = (recipients: string[]) => {
     handleInputChange('reminderRecipients', recipients);
-  };
-
-  // Kontrola, zda opakování nepřekračuje limity
-  const hasRecurrenceError = (): boolean => {
-    if (!formData.recurring) return false;
-
-    const limits: Record<string, number> = {
-      daily: 365,
-      weekly: 104,
-      biweekly: 52,
-      monthly: 48,
-      yearly: 4,
-      custom: 104,
-    };
-
-    const limit = limits[formData.recurring.frequency] || 100;
-
-    if (formData.recurring.endType === 'count' && formData.recurring.endCount) {
-      return formData.recurring.endCount > limit;
-    }
-
-    if (formData.recurring.endType === 'date' && formData.recurring.endDate) {
-      const start = formData.date;
-      const end = new Date(formData.recurring.endDate);
-      const diffDays = Math.ceil(
-        (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)
-      );
-
-      let estimated = 0;
-      switch (formData.recurring.frequency) {
-        case 'daily':
-          estimated = diffDays;
-          break;
-        case 'weekly':
-          estimated = Math.ceil(diffDays / 7);
-          break;
-        case 'biweekly':
-          estimated = Math.ceil(diffDays / 14);
-          break;
-        case 'monthly':
-          estimated = Math.ceil(diffDays / 30);
-          break;
-        case 'yearly':
-          estimated = Math.ceil(diffDays / 365);
-          break;
-        case 'custom':
-          estimated = Math.ceil(diffDays / 7);
-          break;
-      }
-
-      return estimated > limit;
-    }
-
-    return false;
   };
 
   const eventTypes = [
@@ -364,6 +302,12 @@ const EventForm: React.FC<EventFormProps> = ({
         </div>
 
         <form onSubmit={handleSubmit}>
+          {event?.recurring?.frequency && (
+            <p style={{ fontSize: '0.85rem', color: '#6c757d', marginTop: 0 }}>
+              🔄 Opakovaná událost: změny platí pro všechny výskyty. „Datum od“ je
+              první z nich.
+            </p>
+          )}
           {/* Název události */}
           <div className="form-group">
             <label className="form-label">Název události *</label>
@@ -396,20 +340,30 @@ const EventForm: React.FC<EventFormProps> = ({
               <input
                 type="date"
                 className="form-input"
-                value={`${formData.date.getFullYear()}-${(
-                  formData.date.getMonth() + 1
-                )
-                  .toString()
-                  .padStart(2, '0')}-${formData.date
-                  .getDate()
-                  .toString()
-                  .padStart(2, '0')}`}
+                value={formatDateKey(formData.date)}
                 onChange={(e) => {
+                  // Vymazané pole by dalo neplatné datum
+                  if (!e.target.value) return;
                   const newStartDate = new Date(e.target.value + 'T00:00:00');
                   handleInputChange('date', newStartDate);
-                  // Pokud je endDate menší než nové startDate, nastav endDate na startDate
-                  if (formData.endDate && formData.endDate < newStartDate) {
+                  // Jednodenní: konec jde se začátkem. Vícedenní: jen když by skončila dřív, než začne
+                  if (
+                    formData.endDate &&
+                    (!formData.isMultiDay || formData.endDate < newStartDate)
+                  ) {
                     handleInputChange('endDate', newStartDate);
+                  }
+                  // „Každý týden" a „Každý měsíc" se řídí dnem začátku
+                  if (formData.recurring?.frequency === 'weekly') {
+                    handleInputChange('recurring', {
+                      ...formData.recurring,
+                      daysOfWeek: [newStartDate.getDay()],
+                    });
+                  } else if (formData.recurring?.frequency === 'monthly') {
+                    handleInputChange('recurring', {
+                      ...formData.recurring,
+                      dayOfMonth: newStartDate.getDate(),
+                    });
                   }
                 }}
               />
@@ -419,18 +373,7 @@ const EventForm: React.FC<EventFormProps> = ({
               <input
                 type="date"
                 className="form-input"
-                value={
-                  formData.endDate
-                    ? `${formData.endDate.getFullYear()}-${(
-                        formData.endDate.getMonth() + 1
-                      )
-                        .toString()
-                        .padStart(2, '0')}-${formData.endDate
-                        .getDate()
-                        .toString()
-                        .padStart(2, '0')}`
-                    : ''
-                }
+                value={formData.endDate ? formatDateKey(formData.endDate) : ''}
                 onChange={(e) => {
                   if (e.target.value) {
                     const newEndDate = new Date(e.target.value + 'T00:00:00');
@@ -454,14 +397,7 @@ const EventForm: React.FC<EventFormProps> = ({
                     handleInputChange('isMultiDay', false);
                   }
                 }}
-                min={`${formData.date.getFullYear()}-${(
-                  formData.date.getMonth() + 1
-                )
-                  .toString()
-                  .padStart(2, '0')}-${formData.date
-                  .getDate()
-                  .toString()
-                  .padStart(2, '0')}`}
+                min={formatDateKey(formData.date)}
               />
             </div>
           </div>
@@ -563,7 +499,8 @@ const EventForm: React.FC<EventFormProps> = ({
                     marginLeft: '8px',
                   }}
                 >
-                  (Nevyber nikoho = žádné připomínky)
+                  (Nevybereš nikoho = dostane ji ten, pro koho událost je; u celé
+                  rodiny všichni, u osobní jen autor)
                 </span>
               </label>
               <RecipientSelector
@@ -654,7 +591,6 @@ const EventForm: React.FC<EventFormProps> = ({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={hasRecurrenceError()}
             >
               💾 {event ? 'Uložit' : 'Vytvořit'}
             </button>

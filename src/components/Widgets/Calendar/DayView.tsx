@@ -1,6 +1,7 @@
 import React from 'react';
 import type { CalendarEventData, FamilyMember } from '../../../types/index';
 import { useCalendar } from './CalendarProvider';
+import { casVeDni, jeVMrizce } from '../../../utils/recurrenceUtils';
 
 interface DayViewProps {
   currentDate: Date;
@@ -29,9 +30,11 @@ const DayView: React.FC<DayViewProps> = ({
     return a.time.localeCompare(b.time);
   });
 
-  // Rozdělí události podle času a bez času
-  const timedEvents = sortedEvents.filter((event) => event.time);
-  const allDayEvents = sortedEvents.filter((event) => !event.time);
+  // Rozdělí události podle času a bez času (před 6:00 v harmonogramu není řádek)
+  const maRadek = (event: CalendarEventData) =>
+    jeVMrizce(casVeDni(event, currentDate));
+  const timedEvents = sortedEvents.filter((event) => maRadek(event));
+  const allDayEvents = sortedEvents.filter((event) => !maRadek(event));
 
   // Získej hodiny pro zobrazení
   const getTimeSlots = () => {
@@ -79,7 +82,7 @@ const DayView: React.FC<DayViewProps> = ({
         }}
         onClick={() => onEventClick(event)}
       >
-        {event.time && !isAllDay && (
+        {casVeDni(event, currentDate) && (
           <div className="event-time">
             {event.time}
             {event.endTime && ` - ${event.endTime}`}

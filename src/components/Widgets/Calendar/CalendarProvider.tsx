@@ -25,8 +25,9 @@ import { useAuth } from '../../../contexts/AuthContext';
 import { firestoreService } from '../../../services/firestoreService';
 import {
   getEventsForDate as getRecurringEventsForDate,
-  clearRecurrenceCache,
 } from '../../../utils/recurrenceUtils';
+import { denSvatku, klicSvatku } from './utils/oznaceneSvatky';
+import { useDnes } from '../../../hooks/useDnes';
 
 interface CalendarContextType {
   currentDate: Date;
@@ -83,6 +84,7 @@ const CalendarProvider: React.FC<CalendarProviderProps> = ({
 }) => {
   const { currentUser } = useAuth();
   const [currentDate, setCurrentDate] = useState(new Date());
+  const dnes = useDnes();
   const [currentView, setCurrentView] = useState<CalendarView>('week');
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [namedays, setNamedays] = useState<Nameday[]>([]);
@@ -106,31 +108,42 @@ const CalendarProvider: React.FC<CalendarProviderProps> = ({
     Map<number, { holidays: Holiday[]; namedays: Nameday[] }>
   >(new Map());
 
-  // Načtení dat (svátky, jmeniny)
+  // Načtení dat (svátky, jmeniny) — kromě prohlíženého roku vždy i dnešní
+  // a v prosinci už příští, pozdrav na úvodu se dívá 30 dní dopředu
   useEffect(() => {
+    let zruseno = false;
     const loadData = async () => {
       try {
-        const year = currentDate.getFullYear();
-        if (calendarDataCache.current.has(year)) {
-          const cached = calendarDataCache.current.get(year)!;
-          setHolidays(cached.holidays);
-          setNamedays(cached.namedays);
-          return;
+        const zaMesic = new Date(dnes + 'T00:00:00');
+        zaMesic.setDate(zaMesic.getDate() + 31);
+        const years = Array.from(
+          new Set([
+            currentDate.getFullYear(),
+            Number(dnes.slice(0, 4)),
+            zaMesic.getFullYear(),
+          ])
+        ).sort((a, b) => a - b);
+        for (const year of years) {
+          if (!calendarDataCache.current.has(year)) {
+            calendarDataCache.current.set(
+              year,
+              await fetchCalendarDataForYear(year)
+            );
+          }
         }
-        const { holidays: holidaysData, namedays: namedaysData } =
-          await fetchCalendarDataForYear(year);
-        calendarDataCache.current.set(year, {
-          holidays: holidaysData,
-          namedays: namedaysData,
-        });
-        setHolidays(holidaysData);
-        setNamedays(namedaysData);
+        if (zruseno) return;
+        const data = years.map((year) => calendarDataCache.current.get(year)!);
+        setHolidays(data.flatMap((d) => d.holidays));
+        setNamedays(data.flatMap((d) => d.namedays));
       } catch (error) {
         console.error('Chyba při načítání dat svátků a jmenin:', error);
       }
     };
     loadData();
-  }, [currentDate.getFullYear()]);
+    return () => {
+      zruseno = true;
+    };
+  }, [currentDate.getFullYear(), dnes]);
 
   useEffect(() => {
     if (!currentUser) {
@@ -178,7 +191,6 @@ const CalendarProvider: React.FC<CalendarProviderProps> = ({
       }
       try {
         await firestoreService.addEvent(currentUser.uid, eventData);
-        clearRecurrenceCache();
       } catch (error) {
         console.error('[CalendarProvider] addEvent Firestore chyba:', error);
         throw error; // propaguj chybu zpět do calendarService
@@ -192,9 +204,9 @@ const CalendarProvider: React.FC<CalendarProviderProps> = ({
       if (!currentUser) return;
       try {
         await firestoreService.updateEvent(id, updates);
-        clearRecurrenceCache();
       } catch (error) {
         console.error('Error updating event:', error);
+        throw error; // volající musí říct, že se změna neuložila
       }
     },
     [currentUser]
@@ -205,7 +217,6 @@ const CalendarProvider: React.FC<CalendarProviderProps> = ({
       if (!currentUser) return;
       try {
         await firestoreService.deleteEvent(id);
-        clearRecurrenceCache();
       } catch (error) {
         console.error('Error deleting event:', error);
       }
@@ -215,10 +226,12 @@ const CalendarProvider: React.FC<CalendarProviderProps> = ({
 
   // --- HELPERS (Memoized) ---
 
+  // Svátek je každý rok ve stejný den, proto se porovnává jen MM-DD
+  // (stejně jako souhrn dne ve functions/src/daySummary.ts)
   const isNamedayMarked = useCallback(
     (date: Date): boolean => {
-      const key = date.toISOString().split('T')[0];
-      return markedNamedays.has(key);
+      const mesicDen = denSvatku(klicSvatku(date));
+      return Array.from(markedNamedays).some((k) => denSvatku(k) === mesicDen);
     },
     [markedNamedays]
   );
@@ -226,12 +239,12 @@ const CalendarProvider: React.FC<CalendarProviderProps> = ({
   const markNameday = useCallback(
     async (date: Date, marked: boolean) => {
       if (!currentUser) return;
-      const key = date.toISOString().split('T')[0];
-      const newMarkedDays = new Set(markedNamedays);
+      const key = klicSvatku(date);
+      const newMarkedDays = new Set(
+        Array.from(markedNamedays).filter((k) => denSvatku(k) !== denSvatku(key))
+      );
       if (marked) {
         newMarkedDays.add(key);
-      } else {
-        newMarkedDays.delete(key);
       }
       setMarkedNamedays(newMarkedDays);
       await firestoreService.saveNamedayPreferences(currentUser.uid, {
@@ -259,11 +272,9 @@ const CalendarProvider: React.FC<CalendarProviderProps> = ({
 
   const getBirthdayEventsByDate = useCallback(
     (date: Date) => {
-      return events.filter(
-        (event) => event.type === 'birthday' && isSameDay(event.date, date)
-      );
+      return getEventsByDate(date).filter((event) => event.type === 'birthday');
     },
-    [events, isSameDay]
+    [getEventsByDate]
   );
 
   const getHolidayByDate = useCallback(

@@ -1,6 +1,7 @@
 // src/components/Widgets/Calendar/RecurrenceSelector.tsx
 import React from 'react';
 import type { RecurringPattern, RecurrenceFrequency } from '../../../types';
+import { formatDateKey } from '../../../utils/recurrenceUtils';
 import './styles/RecurrenceSelector.css';
 
 interface RecurrenceSelectorProps {
@@ -18,19 +19,6 @@ const DAYS_OF_WEEK = [
   { value: 6, label: 'So', fullLabel: 'Sobota' },
   { value: 0, label: 'Ne', fullLabel: 'Neděle' },
 ];
-
-// Limity pro opakování
-const RECURRENCE_LIMITS: Record<
-  string,
-  { max: number; label: string; unit: string }
-> = {
-  daily: { max: 365, label: 'Max 365 dní', unit: 'dní' },
-  weekly: { max: 104, label: 'Max 104 týdnů (2 roky)', unit: 'týdnů' },
-  biweekly: { max: 52, label: 'Max 52× (2 roky)', unit: 'opakování' },
-  monthly: { max: 48, label: 'Max 48 měsíců (4 roky)', unit: 'měsíců' },
-  yearly: { max: 4, label: 'Max 4 roky', unit: 'let' },
-  custom: { max: 104, label: 'Max 104 týdnů (2 roky)', unit: 'týdnů' },
-};
 
 const FREQUENCY_OPTIONS: {
   value: RecurrenceFrequency | 'none';
@@ -76,6 +64,11 @@ const RecurrenceSelector: React.FC<RecurrenceSelectorProps> = ({
       newPattern.dayOfMonth = dayOfMonth;
     }
 
+    // Jednou smazané výskyty se změnou opakování nevrátí
+    if (value?.exceptions?.length) {
+      newPattern.exceptions = value.exceptions;
+    }
+
     onChange(newPattern);
   };
 
@@ -105,7 +98,7 @@ const RecurrenceSelector: React.FC<RecurrenceSelectorProps> = ({
       // Výchozí: 3 měsíce od startu
       const defaultEnd = new Date(startDate);
       defaultEnd.setMonth(defaultEnd.getMonth() + 3);
-      updates.endDate = defaultEnd.toISOString().split('T')[0];
+      updates.endDate = formatDateKey(defaultEnd);
     }
 
     if (endType === 'count' && !value.endCount) {
@@ -130,71 +123,6 @@ const RecurrenceSelector: React.FC<RecurrenceSelectorProps> = ({
   // Stav pro info modal
   const [showInfoModal, setShowInfoModal] = React.useState(false);
 
-  // Stav pro chybovou hlášku
-  const [validationError, setValidationError] = React.useState<string | null>(
-    null
-  );
-
-  // Validace limitu
-  const validateRecurrence = React.useCallback(
-    (pattern: RecurringPattern, start: Date): string | null => {
-      const limit = RECURRENCE_LIMITS[pattern.frequency];
-      if (!limit) return null;
-
-      if (pattern.endType === 'count' && pattern.endCount) {
-        if (pattern.endCount > limit.max) {
-          return `Překročen limit: maximum je ${limit.max} ${limit.unit}`;
-        }
-      }
-
-      if (pattern.endType === 'date' && pattern.endDate) {
-        const endDate = new Date(pattern.endDate);
-        const diffTime = endDate.getTime() - start.getTime();
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-        let estimatedCount = 0;
-        switch (pattern.frequency) {
-          case 'daily':
-            estimatedCount = diffDays;
-            break;
-          case 'weekly':
-            estimatedCount = Math.ceil(diffDays / 7);
-            break;
-          case 'biweekly':
-            estimatedCount = Math.ceil(diffDays / 14);
-            break;
-          case 'monthly':
-            estimatedCount = Math.ceil(diffDays / 30);
-            break;
-          case 'yearly':
-            estimatedCount = Math.ceil(diffDays / 365);
-            break;
-          case 'custom':
-            const daysPerWeek = pattern.daysOfWeek?.length || 1;
-            estimatedCount = Math.ceil((diffDays / 7) * daysPerWeek);
-            break;
-        }
-
-        if (estimatedCount > limit.max) {
-          return `Překročen limit: koncové datum vytvoří ~${estimatedCount} opakování, maximum je ${limit.max}`;
-        }
-      }
-
-      return null;
-    },
-    []
-  );
-
-  // Validuj při změně
-  React.useEffect(() => {
-    if (value) {
-      const error = validateRecurrence(value, startDate);
-      setValidationError(error);
-    } else {
-      setValidationError(null);
-    }
-  }, [value, startDate, validateRecurrence]);
-
   return (
     <div className="recurrence-selector">
       <div className="recurrence-header">
@@ -204,7 +132,7 @@ const RecurrenceSelector: React.FC<RecurrenceSelectorProps> = ({
             type="button"
             className="recurrence-info-btn"
             onClick={() => setShowInfoModal(true)}
-            aria-label="Zobrazit limity opakování"
+            aria-label="Jak funguje opakování"
           >
             ℹ️
           </button>
@@ -281,7 +209,7 @@ const RecurrenceSelector: React.FC<RecurrenceSelectorProps> = ({
                   className="form-input end-date-input"
                   value={value.endDate || ''}
                   onChange={(e) => handleEndDateChange(e.target.value)}
-                  min={startDate.toISOString().split('T')[0]}
+                  min={formatDateKey(startDate)}
                 />
               )}
             </label>
@@ -329,14 +257,6 @@ const RecurrenceSelector: React.FC<RecurrenceSelectorProps> = ({
         </div>
       )}
 
-      {/* Chybová hláška */}
-      {validationError && (
-        <div className="recurrence-error">
-          <span className="error-icon">⚠️</span>
-          <span className="error-text">{validationError}</span>
-        </div>
-      )}
-
       {/* Info Modal */}
       {showInfoModal && (
         <div
@@ -348,7 +268,7 @@ const RecurrenceSelector: React.FC<RecurrenceSelectorProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="recurrence-info-modal-header">
-              <h4>📋 Limity opakování</h4>
+              <h4>📋 Jak funguje opakování</h4>
               <button
                 type="button"
                 className="recurrence-info-modal-close"
@@ -360,27 +280,19 @@ const RecurrenceSelector: React.FC<RecurrenceSelectorProps> = ({
             <div className="recurrence-info-modal-content">
               <ul className="recurrence-limits-list">
                 <li>
-                  <strong>📆 Denně:</strong> max 365 dní (1 rok)
+                  <strong>Nikdy:</strong> opakuje se pořád, bez konce
                 </li>
                 <li>
-                  <strong>🗓️ Týdně:</strong> max 104 týdnů (2 roky)
+                  <strong>Dne:</strong> ten den může být ještě poslední výskyt
                 </li>
                 <li>
-                  <strong>📋 Každé 2 týdny:</strong> max 52× (2 roky)
+                  <strong>Po opakováních:</strong> nejvýš 100
                 </li>
                 <li>
-                  <strong>📅 Měsíčně:</strong> max 48 měsíců (4 roky)
-                </li>
-                <li>
-                  <strong>🎂 Ročně:</strong> max 4 roky
-                </li>
-                <li>
-                  <strong>⚙️ Vlastní:</strong> max 104 týdnů (2 roky)
+                  <strong>📅 Každý měsíc:</strong> když měsíc nemá 29., 30. nebo
+                  31. den, platí jeho poslední den
                 </li>
               </ul>
-              <p className="recurrence-info-note">
-                Tyto limity zajišťují optimální výkon aplikace.
-              </p>
             </div>
           </div>
         </div>

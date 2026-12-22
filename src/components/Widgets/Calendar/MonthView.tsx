@@ -7,6 +7,18 @@ import { isTablet } from '../../../tuya/utils/deviceDetection';
 import RecurringEditDialog, {
   type RecurringEditAction,
 } from './RecurringEditDialog';
+import { smazVyskyt } from './utils/opakovaneUdalosti';
+import { formatDateKey, platneDatum } from '../../../utils/recurrenceUtils';
+
+// Pruh pokračující vícedenní události vyplní celou buňku a co by bylo za ním,
+// není vidět. Proto jde až za události, které v ten den začínají.
+const pokracujiciNakonec = (dayEvents: CalendarEventData[], date: Date) => {
+  const den = formatDateKey(date);
+  return [
+    ...dayEvents.filter((event) => event.date === den),
+    ...dayEvents.filter((event) => event.date !== den),
+  ];
+};
 
 interface MonthViewProps {
   currentDate: Date;
@@ -82,74 +94,15 @@ const MonthView: React.FC<MonthViewProps> = ({
 
   // Zpracování výběru z dialogu
   const handleDeleteDialogSelect = useCallback(
-    async (action: RecurringEditAction) => {
-      const { event, instanceDate } = deleteDialog;
+    (action: RecurringEditAction) => {
+      const { event } = deleteDialog;
 
       if (action === 'cancel' || !event) {
         setDeleteDialog({ isOpen: false, event: null, instanceDate: '' });
         return;
       }
 
-      // Najdi originální událost
-      const originalEventId = event.originalEventId || event.id;
-      const originalEvent = events.find((e) => e.id === originalEventId);
-
-      if (!originalEvent) {
-        console.error('Originální událost nenalezena');
-        setDeleteDialog({ isOpen: false, event: null, instanceDate: '' });
-        return;
-      }
-
-      try {
-        switch (action) {
-          case 'this':
-            // Přidej toto datum do výjimek
-            const currentExceptions = originalEvent.recurring?.exceptions || [];
-            await updateEvent(originalEventId, {
-              recurring: {
-                ...originalEvent.recurring!,
-                exceptions: [...currentExceptions, instanceDate],
-              },
-            });
-            break;
-
-          case 'future':
-            // Ukonči opakování den PŘED tímto datem
-            const dayBefore = new Date(instanceDate + 'T00:00:00');
-            dayBefore.setDate(dayBefore.getDate() - 1);
-            const endDateStr = `${dayBefore.getFullYear()}-${(
-              dayBefore.getMonth() + 1
-            )
-              .toString()
-              .padStart(2, '0')}-${dayBefore
-              .getDate()
-              .toString()
-              .padStart(2, '0')}`;
-
-            await updateEvent(originalEventId, {
-              recurring: {
-                ...originalEvent.recurring!,
-                endType: 'date',
-                endDate: endDateStr,
-              },
-            });
-            break;
-
-          case 'all':
-            // Smaž celou sérii
-            if (
-              window.confirm(
-                `Opravdu smazat VŠECHNY výskyty "${originalEvent.title}"?`
-              )
-            ) {
-              onDeleteEvent(originalEventId);
-            }
-            break;
-        }
-      } catch (error) {
-        console.error('Chyba při mazání opakované události:', error);
-      }
-
+      smazVyskyt(action, event, events, updateEvent, onDeleteEvent);
       setDeleteDialog({ isOpen: false, event: null, instanceDate: '' });
     },
     [deleteDialog, events, updateEvent, onDeleteEvent]
@@ -217,37 +170,13 @@ const MonthView: React.FC<MonthViewProps> = ({
           event.familyMemberId === member.id && event.type !== 'birthday'
       );
 
-      // ✅ NOVÉ: Přidej vícedenní události, které "probíhají" v tento den
-      const multiDayEvents = events.filter((event: CalendarEventData) => {
-        if (
-          !event.endDate ||
-          event.familyMemberId !== member.id ||
-          event.type === 'birthday'
-        ) {
-          return false;
-        }
-        const eventStart = new Date(event.date);
-        const eventEnd = new Date(event.endDate);
-        const currentDate = new Date(date);
-
-        // Kontrola, zda aktuální datum je mezi začátkem a koncem
-        return currentDate >= eventStart && currentDate <= eventEnd;
-      });
-
-      const allEventsToShow = [...dayEvents, ...multiDayEvents];
-      // Odstraň duplicity
-      const uniqueEvents = Array.from(
-        new Map(allEventsToShow.map((e) => [e.id, e])).values()
-      );
-
       return (
         <div className="events-in-cell">
-          {uniqueEvents.map((event) => {
-            const isMultiDay = !!event.endDate;
+          {pokracujiciNakonec(dayEvents, date).map((event) => {
             const eventStart = new Date(event.date);
-            const eventEnd = event.endDate
-              ? new Date(event.endDate)
-              : eventStart;
+            const eventEnd = new Date(
+              platneDatum(event.endDate) || event.date
+            );
             const currentDate = new Date(date);
 
             const isFirstDay =
@@ -259,9 +188,7 @@ const MonthView: React.FC<MonthViewProps> = ({
             return (
               <div key={event.id} className="event-wrapper">
                 <div
-                  className={`family-event-item ${
-                    isMultiDay ? 'multi-day-event' : ''
-                  } ${isFirstDay ? 'first-day' : ''} ${
+                  className={`family-event-item multi-day-event ${isFirstDay ? 'first-day' : ''} ${
                     isLastDay ? 'last-day' : ''
                   } ${isMiddleDay ? 'middle-day' : ''}`}
                   style={{ backgroundColor: member.color }}
@@ -288,7 +215,7 @@ const MonthView: React.FC<MonthViewProps> = ({
         </div>
       );
     },
-    [getEventsByDate, events, onEventClick, onDeleteEvent]
+    [getEventsByDate, onEventClick, onDeleteEvent]
   );
 
   return (
@@ -485,42 +412,13 @@ const MonthView: React.FC<MonthViewProps> = ({
                       event.type !== 'birthday'
                   );
 
-                  // ✅ NOVÉ: Přidej vícedenní rodinné události
-                  const multiDayFamilyEvents = events.filter(
-                    (event: CalendarEventData) => {
-                      if (
-                        !event.endDate ||
-                        event.familyMemberId !== 'all' ||
-                        event.type === 'birthday'
-                      ) {
-                        return false;
-                      }
-                      const eventStart = new Date(event.date);
-                      const eventEnd = new Date(event.endDate);
-                      const currentDate = new Date(date);
-
-                      return (
-                        currentDate >= eventStart && currentDate <= eventEnd
-                      );
-                    }
-                  );
-
-                  const allFamilyEvents = [
-                    ...familyEvents,
-                    ...multiDayFamilyEvents,
-                  ];
-                  const uniqueFamilyEvents = Array.from(
-                    new Map(allFamilyEvents.map((e) => [e.id, e])).values()
-                  );
-
                   return (
                     <div className="events-in-cell">
-                      {uniqueFamilyEvents.map((event) => {
-                        const isMultiDay = !!event.endDate;
+                      {pokracujiciNakonec(familyEvents, date).map((event) => {
                         const eventStart = new Date(event.date);
-                        const eventEnd = event.endDate
-                          ? new Date(event.endDate)
-                          : eventStart;
+                        const eventEnd = new Date(
+                          platneDatum(event.endDate) || event.date
+                        );
                         const currentDate = new Date(date);
 
                         const isFirstDay =
@@ -534,9 +432,7 @@ const MonthView: React.FC<MonthViewProps> = ({
                         return (
                           <div key={event.id} className="event-wrapper">
                             <div
-                              className={`family-event-item ${
-                                isMultiDay ? 'multi-day-event' : ''
-                              } ${isFirstDay ? 'first-day' : ''} ${
+                              className={`family-event-item multi-day-event ${isFirstDay ? 'first-day' : ''} ${
                                 isLastDay ? 'last-day' : ''
                               } ${isMiddleDay ? 'middle-day' : ''}`}
                               style={{

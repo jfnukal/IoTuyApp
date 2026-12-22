@@ -1,6 +1,7 @@
 import React from 'react';
 import type { CalendarEventData, FamilyMember } from '../../../types/index';
 import { useCalendar } from './CalendarProvider';
+import { casVeDni, jeVMrizce } from '../../../utils/recurrenceUtils';
 
 interface WeekViewProps {
   currentDate: Date;
@@ -50,15 +51,18 @@ const WeekView: React.FC<WeekViewProps> = ({
   // Získej události pro hodinu
   const getEventsForHour = (date: Date, hour: string) => {
     const dayEvents = getEventsByDate(date);
-    return dayEvents.filter((event) => {
-      if (!event.time) return false;
-      const eventHour = event.time.split(':')[0];
-      return eventHour === hour.split(':')[0];
-    });
+    return dayEvents.filter(
+      (event) => casVeDni(event, date).split(':')[0] === hour.split(':')[0]
+    );
   };
 
+  // Celodenní, bez času, před 6:00 a další dny vícedenních
+  const allDayByDay = weekDays.map((day) =>
+    getEventsByDate(day).filter((event) => !jeVMrizce(casVeDni(event, day)))
+  );
+
   // Renderuj událost
-  const renderEvent = (event: CalendarEventData) => {
+  const renderEvent = (event: CalendarEventData, date: Date) => {
     const member = familyMembers.find((m) => m.id === event.familyMemberId);
     const color = member ? member.color : event.color || '#667eea';
 
@@ -78,7 +82,9 @@ const WeekView: React.FC<WeekViewProps> = ({
           event.description ? `\n${event.description}` : ''
         }`}
       >
-        <div className="event-time">{event.time}</div>
+        {casVeDni(event, date) && (
+          <div className="event-time">{event.time}</div>
+        )}
         <div className="event-title">{event.title}</div>
       </div>
     );
@@ -105,6 +111,20 @@ const WeekView: React.FC<WeekViewProps> = ({
 
       {/* Mřížka s hodinami */}
       <div className="week-grid">
+        {allDayByDay.some((dayEvents) => dayEvents.length > 0) && (
+          <>
+            <div className="hour-label">celý den</div>
+            {weekDays.map((day, i) => (
+              <div
+                key={`${day.toISOString()}-cely-den`}
+                className="hour-slot"
+                onClick={() => onDateClick(day)}
+              >
+                {allDayByDay[i].map((event) => renderEvent(event, day))}
+              </div>
+            ))}
+          </>
+        )}
         {hours.map((hour) => (
           <React.Fragment key={hour}>
             <div className="hour-label">{hour}</div>
@@ -116,7 +136,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                   className="hour-slot"
                   onClick={() => onDateClick(day)}
                 >
-                  {hourEvents.map(renderEvent)}
+                  {hourEvents.map((event) => renderEvent(event, day))}
                 </div>
               );
             })}

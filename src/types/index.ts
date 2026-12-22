@@ -514,7 +514,7 @@ export interface TimetableDay {
 }
 
 export interface NamedayPreferenceDoc {
-  markedDates: string[]; // Pole datumů ve formátu 'YYYY-MM-DD'
+  markedDates: string[]; // '0000-MM-DD', starší 'YYYY-MM-DD' o den dřív (viz oznaceneSvatky.ts)
 }
 
 // ==================== SOUHRN DNE (denní push) ====================

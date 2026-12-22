@@ -8,6 +8,11 @@ import { useIsMobile } from './utils/deviceDetection';
 import type { FamilyMember, CalendarEventData } from '../../../types/index';
 import RecurringEditDialog from './RecurringEditDialog';
 import type { RecurringEditAction } from './RecurringEditDialog';
+import {
+  ohlasNeulozeno,
+  radaUdalosti,
+  smazVyskyt,
+} from './utils/opakovaneUdalosti';
 import './styles/CalendarShared.css';
 import { createPortal } from 'react-dom';
 import { isTablet } from '../../../tuya/utils/deviceDetection';
@@ -37,6 +42,10 @@ const CalendarModal: React.FC<CalendarModalProps> = ({
   const [selectedEvent, setSelectedEvent] = useState<CalendarEventData | null>(
     null
   );
+  // Do formuláře jde u opakované události celá řada (selectedEvent je výskyt,
+  // na který se kliklo). Uložené zvlášť, ať se rozepsaný formulář nepřepíše,
+  // když mezitím přijdou nová data.
+  const [formEvent, setFormEvent] = useState<CalendarEventData | null>(null);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [defaultMemberId, setDefaultMemberId] = useState<string | undefined>(
     undefined
@@ -55,6 +64,7 @@ const CalendarModal: React.FC<CalendarModalProps> = ({
 useEffect(() => {
   if (isOpen && initialEventToEdit) {
     setSelectedEvent(initialEventToEdit);
+    setFormEvent(radaUdalosti(events, initialEventToEdit));
     setSelectedDate(new Date(initialEventToEdit.date));
     setDefaultMemberId(initialEventToEdit.familyMemberId);
     setIsFormOpen(true);
@@ -81,6 +91,7 @@ useEffect(() => {
 
   const handleShowAddForm = (date: Date, memberId?: string) => {
     setSelectedEvent(null);
+    setFormEvent(null);
     setSelectedDate(date);
     setDefaultMemberId(memberId);
     setIsFormOpen(true);
@@ -88,6 +99,7 @@ useEffect(() => {
 
   const handleShowEditForm = (event: CalendarEventData) => {
     setSelectedEvent(event);
+    setFormEvent(radaUdalosti(events, event));
     setSelectedDate(new Date(event.date));
     setDefaultMemberId(event.familyMemberId);
     setIsFormOpen(true);
@@ -95,7 +107,10 @@ useEffect(() => {
 
   const handleSaveEvent = (eventData: Partial<CalendarEventData>) => {
     if (selectedEvent) {
-      updateEvent(selectedEvent.id, eventData);
+      updateEvent(
+        selectedEvent.originalEventId || selectedEvent.id,
+        eventData
+      ).catch(ohlasNeulozeno);
     } else {
       const finalDateObject = eventData.date
         ? new Date(eventData.date)
@@ -106,17 +121,9 @@ useEffect(() => {
         type: 'personal' as const, // Používáme 'as const' pro typovou jistotu
         ...eventData,
       };
-      addEvent(newEventPayload);
+      addEvent(newEventPayload).catch(ohlasNeulozeno);
     }
     setIsFormOpen(false);
-  };
-
-  // Pomocná funkce pro formátování data
-  const formatDateKey = (date: Date): string => {
-    const year = date.getFullYear();
-    const month = (date.getMonth() + 1).toString().padStart(2, '0');
-    const day = date.getDate().toString().padStart(2, '0');
-    return `${year}-${month}-${day}`;
   };
 
   // Rozhodne, zda ukázat dialog nebo smazat rovnou
@@ -137,7 +144,7 @@ useEffect(() => {
   };
 
   // Zpracování výběru z dialogu
-  const handleDeleteDialogSelect = async (action: RecurringEditAction) => {
+  const handleDeleteDialogSelect = (action: RecurringEditAction) => {
     const { event } = deleteDialog;
 
     if (action === 'cancel' || !event) {
@@ -145,56 +152,10 @@ useEffect(() => {
       return;
     }
 
-    const originalEventId = event.originalEventId || event.id;
-
-    switch (action) {
-      case 'this':
-        // Přidej toto datum do výjimek
-        const originalEvent = await getOriginalEvent(originalEventId);
-        if (originalEvent && originalEvent.recurring) {
-          const currentExceptions = originalEvent.recurring.exceptions || [];
-          await updateEvent(originalEventId, {
-            recurring: {
-              ...originalEvent.recurring,
-              exceptions: [...currentExceptions, event.date],
-            },
-          });
-        }
-        break;
-
-      case 'future':
-        // Ukonči opakování den PŘED tímto datem
-        const origEvent = await getOriginalEvent(originalEventId);
-        if (origEvent && origEvent.recurring) {
-          const dayBefore = new Date(event.date + 'T00:00:00');
-          dayBefore.setDate(dayBefore.getDate() - 1);
-          const endDateStr = formatDateKey(dayBefore);
-
-          await updateEvent(originalEventId, {
-            recurring: {
-              ...origEvent.recurring,
-              endType: 'date',
-              endDate: endDateStr,
-            },
-          });
-        }
-        break;
-
-      case 'all':
-        // Smaž celou sérii
-        if (window.confirm(`Opravdu smazat VŠECHNY výskyty této události?`)) {
-          deleteEvent(originalEventId);
-        }
-        break;
-    }
+    smazVyskyt(action, event, events, updateEvent, deleteEvent);
 
     setDeleteDialog({ isOpen: false, event: null });
     setIsFormOpen(false);
-  };
-
-  // Pomocná funkce pro získání původní události
-  const getOriginalEvent = (eventId: string): CalendarEventData | null => {
-    return events.find(e => e.id === eventId) || null;
   };
 
   const modalRoot = document.getElementById('modal-root');
@@ -242,7 +203,7 @@ useEffect(() => {
   
       {!isMobile && isFormOpen && (
         <EventForm
-          event={selectedEvent}
+          event={formEvent}
           date={selectedDate}
           familyMembers={familyMembers}
           onSave={handleSaveEvent}

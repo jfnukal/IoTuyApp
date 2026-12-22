@@ -35,10 +35,16 @@ const ShoppingListWidget: React.FC = () => {
 
   const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newItemText.trim()) {
-      await addItem(newItemText);
+    const text = newItemText;
+    if (text.trim()) {
+      // Zavřít hned: se slabým signálem by druhé ťuknutí přidalo položku podruhé.
       setNewItemText('');
       setIsAdding(false);
+      if (!(await addItem(text))) {
+        alert('Položku se nepodařilo přidat. Zkus to znovu.');
+        setNewItemText((mezitim) => mezitim || text);
+        setIsAdding(true);
+      }
     }
   };
 

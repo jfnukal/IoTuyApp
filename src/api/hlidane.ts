@@ -39,14 +39,36 @@ export interface StavHlidane {
 export const klicNabidky = (r: PriceResult): string =>
   `${r.store}|${r.productName ?? ''}|${r.validFrom ?? ''}`;
 
-/** Naučené názvy pro položku: nejdřív pro celý název, pak pro jednotlivá slova. */
+/* „máslo 250g", „2x máslo", „olej 1l" — množství v letácích není, jako povinné
+   slovo by tedy nesedělo nikdy. Procenta zůstávají: „mléko 1,5%" popisují. */
+const MNOZSTVI =
+  /(^|\s)(\d+\s*x\s*)?\d+([.,]\d+)?\s*(x|ks|kus[yů]?|kg|dkg|g|ml|cl|dl|l)(?=$|[\s,;])/gi;
+const bezGramaze = (text: string): string => {
+  const cisty = text.replace(MNOZSTVI, ' ').replace(/\s+/g, ' ').trim();
+  return cisty.length >= 3 && tokenize(cisty).length > 0 ? cisty : text;
+};
+
+/** Naučené názvy pro položku: nejdřív pro celý název, pak pro jednotlivá slova.
+ *  Ve víceslovné položce název jednoho slova NEPLATÍ SÁM: „káva jihlavanka" by
+ *  s naučeným „káva → mletá káva" sedla na kteroukoli mletou. Když slovo jen
+ *  upřesňuje, vynechá se (člověk už upřesnil sám); jiný název se do textu dosadí. */
 export const kanonickeNazvy = (text: string, naucene: NaucenyNazev[]): string[] => {
-  const cela = normalizeText(text);
-  const hledane = [...(cela.includes(' ') ? [cela] : []), ...tokenize(text)];
-  return hledane.flatMap((h) => {
+  const nauceny = (h: string): string[] => {
     const a = naucene.find((x) => normalizeText(x.alias) === h);
     return a ? [normalizeText(a.canonical)] : [];
-  });
+  };
+  const cela = normalizeText(text);
+  const slova = tokenize(bezGramaze(text));
+  return [
+    ...(cela.includes(' ') ? nauceny(cela) : []),
+    ...slova.flatMap((h) =>
+      nauceny(h).flatMap((nazev) => {
+        if (slova.length === 1) return [nazev];
+        if (tokenize(nazev).some((w) => stejneSlovo(w, h))) return [];
+        return [slova.map((s) => (s === h ? nazev : s)).join(' ')];
+      })
+    ),
+  ];
 };
 
 const kmen = (w: string): string => {
@@ -65,7 +87,7 @@ const stejneSlovo = (a: string, b: string): boolean =>
 const PREDLOZKY = new Set(['bez', 'do', 'na', 'pro', 's', 'se', 'v', 've', 'z', 'ze']);
 
 const sediCele = (vyrazy: string[], nazev: string): boolean => {
-  const slova = tokenize(nazev);
+  const slova = tokenize(`${nazev} ${nazev.replace(/-/g, ' ')}`); // „Coca-Cola" i „coca cola"
   const vsechna = normalizeText(nazev).split(/[^a-z0-9]+/);
   const zaPredlozkou = new Set(vsechna.filter((_, i) => PREDLOZKY.has(vsechna[i - 1])));
   const hlavni = slova.filter((s) => !zaPredlozkou.has(s));
@@ -89,16 +111,21 @@ export const nabidkyHlidane = (
   stavy: StavyObchodu,
   dnes: string
 ): PriceResult[] => {
-  const nazvy = kanonickeNazvy(text, naucene);
+  const hledane = bezGramaze(text);
+  const bezPomlcek = hledane.replace(/-/g, ' ');
+  const nazvy = [
+    ...(bezPomlcek !== hledane ? [bezPomlcek] : []),
+    ...kanonickeNazvy(text, naucene),
+  ];
   /* Dnešní letáky a příští letáky ZVLÁŠŤ. Hledání dává jednu nabídku na obchod
      a dnešní má přednost — příští leták Alberta by se tak ukázal, až začne
      platit, a upozornění po úterní dávce by ho nevidělo. */
   const teprve = (d: PriceDeal) => !!d.validFrom && d.validFrom > dnes;
-  const najdi = (kde: PriceDeal[]) => hledejVNabidkach(text, kde, nazvy, dnes);
+  const najdi = (kde: PriceDeal[]) => hledejVNabidkach(hledane, kde, nazvy, dnes);
   const nalezene = [
     ...najdi(nabidky.filter((d) => !teprve(d))),
     ...najdi(nabidky.filter(teprve)),
-  ].filter((r) => !r.jinyVyrobek && sediCele([text, ...nazvy], r.productName ?? ''));
+  ].filter((r) => !r.jinyVyrobek && sediCele([hledane, ...nazvy], r.productName ?? ''));
   return seradObchody(jenKamChodime(nalezene, stavy), stavy);
 };
 

@@ -479,25 +479,10 @@ export const nabidkyKLetaku = async (letak: LetakInfo): Promise<PriceResult[]> =
   return [...(zFotky ? [zFotky] : []), ...levnejsi, ...ostatni];
 };
 
-// Vymaže cache (užitečné po manuálním refreshi)
-export const clearPriceCache = (): void => {
-  cachedDeals = null;
-  cacheTimestamp = 0;
-  searchCache.clear();
-  druhyCache.clear();
-  /* I zapamatovanou verzi — jinak by se ruční obnovení spokojilo s offline
-     pamětí a člověk by dostal zase ta samá data, kvůli kterým obnovoval. */
-  try {
-    localStorage.removeItem(KLIC_VERZE);
-  } catch {
-    /* nevadí */
-  }
-};
-
 /**
  * Zapomene SPOČÍTANÁ HLEDÁNÍ, stažené ceny nechá. Po změně aliasů stačí
- * tohle — `clearPriceCache` by kvůli tomu znovu stáhl celou kolekci
- * `priceDeals` (přes tisíc čtení) pokaždé, když někdo klikne „✕ Špatný".
+ * tohle — stahovat kvůli tomu znovu celou kolekci `priceDeals` (stovky čtení)
+ * pokaždé, když někdo klikne „✕ Špatný", není potřeba.
  */
 export const zapomenHledani = (): void => {
   searchCache.clear();

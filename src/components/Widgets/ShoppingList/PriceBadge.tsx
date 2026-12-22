@@ -62,6 +62,10 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
   /** Pro kterou položku už cena na obrazovce je. Obnovení se pak dělá potichu:
    *  s „..." by zmizelo i okno s detailem, ve kterém se zrovna kliklo. */
   const nactenoPro = useRef<string | null>(null);
+  /** Co si člověk u téhle položky zvolil — obnovení cen to nesmí vrátit zpět:
+   *  ručně hledaný název a „na druh už se neptej". */
+  const rucniDotaz = useRef<{ pro: string; dotaz: string } | null>(null);
+  const druhVyresen = useRef<string | null>(null);
 
   /* JINÉ NALEZENÉ PRODUKTY — ukážou se po „✕ Špatný" místo prázdného pole.
      Dřív se nálezy zahodily a člověk musel název uhodnout, ačkoli appka
@@ -85,13 +89,14 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
       /* Obojí najednou. Čte se to z TÝCHŽ načtených dat, takže druhý dotaz
          nestojí ani jedno čtení z databáze navíc — jen jiný pohled na ně. */
       try {
+        const rucni = rucniDotaz.current?.pro === itemName ? rucniDotaz.current.dotaz : null;
         const [results, volby] = await Promise.all([
-          findAllDeals(itemName),
+          findAllDeals(rucni ?? itemName),
           findDruhy(itemName),
         ]);
         if (isMounted) {
           setOffers(results);
-          setDruhy(volby);
+          setDruhy(druhVyresen.current === itemName ? [] : volby);
           setNotFound(results.length === 0);
           setNedostupne(false);
           nactenoPro.current = itemName;
@@ -141,6 +146,8 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
 
     setIsModalOpen(false);
     setDruhy([]);
+    druhVyresen.current = itemName;
+    rucniDotaz.current = null;
     setNotFound(false);
 
     if (jine.length > 0) {
@@ -191,10 +198,14 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
     setSearchQuery('');
   };
 
+  /* Kdo už si u položky vybral obchod („Koupit tady") a ten to v akci má,
+     toho se na druh neptáme — jinak by po obnovení stránky svou volbu neviděl. */
+  const ptatSe = druhy.length >= 2 && !offers.some((o) => o.store === item.obchod);
+
   const handleBadgeClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     // Když je z čeho vybírat, ptá se to dřív, než ukáže jednu cenu.
-    if (druhy.length >= 2) {
+    if (ptatSe) {
       setVyberOtevren(true);
       return;
     }
@@ -237,6 +248,7 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
   const handlePreskocitVyber = () => {
     setVyberOtevren(false);
     setDruhy([]);
+    druhVyresen.current = itemName;
     if (offers.length > 0) setIsModalOpen(true);
   };
 
@@ -268,6 +280,8 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
     if (results.length > 0) {
       // Auto-učení aliasů je vypnuté (dělalo odpad typu "bez → maso").
       // Aliasy se spravují ručně v Nastavení → Nákupní seznam.
+      rucniDotaz.current = { pro: itemName, dotaz: searchQuery };
+      druhVyresen.current = itemName;
       setOffers(results);
       setNotFound(false);
       setShowSearch(false);
@@ -285,9 +299,7 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
     }
   };
 
-  /* Okno s ostatními nálezy po „✕ Špatný". Vykresluje se jen u cenovky
-     (poslední větev níž) — jiná větev, dokud je otevřené, nastat nemůže:
-     `handleWrongProduct` vynuluje druhy a nabídky nechá. Schválně TÝMŽ
+  /* Okno s ostatními nálezy po „✕ Špatný". Schválně TÝMŽ
      oknem jako výběr druhu: pro člověka je to táž otázka („které z toho
      je ono?"), jen s jiným únikem (`rezim="jine"` → napíšu sám). */
   const oknoJinych = (
@@ -514,7 +526,7 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
      vypadalo stejně, člověk by čekal, že po kliknutí uvidí cenu.
      Objevuje se to zřídka (skoro jen u slov typu „káva", „sýr", „minerálka")
      — podmínky jsou v `nabidniDruhy` v `priceMatching.ts`. */
-  if (druhy.length >= 2) {
+  if (ptatSe) {
     const jsouDruhy = druhy.some((d) => d.pocet > 1);
     const n = druhy.length;
     // 2–4 druhy / 5+ druhů
@@ -553,6 +565,8 @@ export const PriceBadge: React.FC<PriceBadgeProps> = ({ item }) => {
           onPick={handleVyberDruh}
           onSkip={handlePreskocitVyber}
         />
+        {okno}
+        {oknoJinych}
       </>
     );
   }

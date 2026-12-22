@@ -10,7 +10,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../config/firebase';
 import { clearAliasCache } from '../../api/aliasesAPI';
-import { clearPriceCache } from '../../api/pricesAPI';
+import { zapomenHledani } from '../../api/pricesAPI';
 import { ObchodyRodiny } from '../Widgets/ShoppingList/ObchodyRodiny';
 
 interface Alias {
@@ -60,7 +60,7 @@ const ShoppingAliasesPanel: React.FC = () => {
     try {
       await deleteDoc(doc(db, 'productAliases', aliasId));
       clearAliasCache();
-      clearPriceCache();
+      zapomenHledani();
       setAliases((prev) => prev.filter((a) => a.id !== aliasId));
     } catch (error) {
       console.error('Chyba při mazání:', error);
@@ -113,7 +113,7 @@ const ShoppingAliasesPanel: React.FC = () => {
       }
 
       clearAliasCache();
-      clearPriceCache();
+      zapomenHledani();
       await loadAliases();
       cancelEdit();
     } catch (error) {
@@ -153,7 +153,7 @@ const ShoppingAliasesPanel: React.FC = () => {
       });
 
       clearAliasCache();
-      clearPriceCache();
+      zapomenHledani();
       await loadAliases();
       setNewAlias('');
       setNewCanonical('');

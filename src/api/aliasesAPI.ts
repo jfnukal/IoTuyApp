@@ -189,9 +189,7 @@ export const deleteAliasBySearch = async (
      položku i jednotlivá slova, obojí BEZ DIAKRITIKY. Dřív se porovnávalo
      s háčky a jen po slovech, takže „Špatný" nesmazal alias „kava" u položky
      „káva" ani víceslovnou volbu — a appka dál hledala podle nich. */
-  const cela = normalizeText(searchTerm);
-  const hledane = new Set([cela, ...cela.split(/\s+/)]);
-  const matches = aliases.filter((a) => hledane.has(normalizeText(a.alias)));
+  const matches = aliases.filter((a) => kanonickeNazvy(searchTerm, [a]).length > 0);
 
   let deletedCount = 0;
 

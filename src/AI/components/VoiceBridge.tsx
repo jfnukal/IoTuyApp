@@ -19,7 +19,8 @@ export const VoiceBridge: React.FC = () => {
     useEffect(() => {
         registerAddHandler(async (text) => {
              console.log("🎤 VoiceBridge přidává:", text);
-             await addItem(text); // Tohle je ta funkce z tvého Contextu (Firebase)
+             // Tohle je ta funkce z tvého Contextu (Firebase); při chybě vrací false
+             if (!(await addItem(text))) throw new Error('Položku se nepodařilo přidat');
         });
     }, [addItem]);
 

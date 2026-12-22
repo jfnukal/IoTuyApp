@@ -269,9 +269,21 @@ const toggleItem = useCallback(async (itemId: string) => {
 
   const kNabidnuti = useMemo(() => {
     const naSeznamu = new Set(items.filter((i) => !i.completed).map((i) => normalizeText(i.text)));
-    return (stavyHlidanych ?? []).filter(
-      (s) => s.nove.length > 0 && !naSeznamu.has(normalizeText(s.polozka.text))
-    );
+    // Co se právě koupilo, se hned nenabízí znovu — až leták, který začne později.
+    const koupeno = new Map<string, string>();
+    for (const i of items) {
+      if (!i.completed || !i.completedAt) continue;
+      const nazev = normalizeText(i.text);
+      const kdy = denZCasu(i.completedAt);
+      if (kdy > (koupeno.get(nazev) ?? '')) koupeno.set(nazev, kdy);
+    }
+    return (stavyHlidanych ?? [])
+      .filter((s) => !naSeznamu.has(normalizeText(s.polozka.text)))
+      .map((s) => {
+        const kdy = koupeno.get(normalizeText(s.polozka.text));
+        return kdy ? { ...s, nove: s.nove.filter((r) => (r.validFrom ?? '') > kdy) } : s;
+      })
+      .filter((s) => s.nove.length > 0);
   }, [stavyHlidanych, items]);
 
   const pridejHlidane = useCallback(async (napsano: string): Promise<string[]> => {
@@ -304,9 +316,14 @@ const toggleItem = useCallback(async (itemId: string) => {
     }
     // Jen klíče dnešních nabídek — staré letáky se tím samy zapomenou.
     const odbyto = stav.nabidky.map(klicNabidky);
-    await firestoreService.zmenHlidane((p) =>
-      p.map((x) => (x.id === stav.polozka.id ? { ...x, odbyto } : x))
-    );
+    try {
+      await firestoreService.zmenHlidane((p) =>
+        p.map((x) => (x.id === stav.polozka.id ? { ...x, odbyto } : x))
+      );
+    } catch (err) {
+      // Bez internetu tohle nejde, ale na seznamu už položka je → není to chyba.
+      if (!pridat) throw err;
+    }
   }, [addItem]);
 
   const value: ShoppingListContextType = {

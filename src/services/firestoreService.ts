@@ -6,6 +6,8 @@ import {
   updateDoc,
   deleteDoc,
   arrayUnion,
+  arrayRemove,
+  writeBatch,
   collection,
   addDoc,
   query,
@@ -36,6 +38,24 @@ import type {
   Recipe,
   RecipeFormData,
 } from '../types/index';
+
+/** `smazane` = ID smazaných položek a kdy: zápis z telefonu, který byl zrovna bez
+ *  signálu, je tak nevrátí. Po dvou měsících se zapomenou. */
+type NakupVDatabazi = Partial<ShoppingList> & { smazane?: Record<string, number> };
+const SMAZANE_PLATI_MS = 60 * 24 * 60 * 60 * 1000;
+
+/** Položky k zobrazení. Když tutéž změnily dvě zařízení naráz, zůstanou v poli
+ *  obě podoby — platí poslední a příští změna té položky je zase sloučí. */
+const platnePolozky = ({ items = [], smazane = {} }: NakupVDatabazi): ShoppingItem[] => [
+  ...new Map(items.filter((i) => !(i.id in smazane)).map((i) => [i.id, i])).values(),
+];
+
+/** Bez signálu je zápis v telefonu hned, ale server ho potvrdí až po připojení.
+ *  Obrazovka proto nečeká déle než 3 s, zápis se odešle později sám. */
+const nejvys3s = (zapis: Promise<void>): Promise<void> => {
+  zapis.catch((error) => console.error('❌ Server nepřijal změnu nákupního seznamu:', error));
+  return Promise.race([zapis, new Promise<void>((ok) => setTimeout(ok, 3000))]);
+};
 
 class FirestoreService {
   // ==================== USER SETTINGS ====================
@@ -526,17 +546,17 @@ class FirestoreService {
 
       if (docSnap.exists()) {
         // Dokument existuje - přidej položku
-        await updateDoc(docRef, {
+        await nejvys3s(updateDoc(docRef, {
           items: arrayUnion(newItem),
           updatedAt: Date.now(),
-        });
+        }));
       } else {
         // Dokument neexistuje - vytvoř ho s první položkou
-        await setDoc(docRef, {
+        await nejvys3s(setDoc(docRef, {
           items: [newItem],
           createdAt: Date.now(),
           updatedAt: Date.now(),
-        });
+        }));
       }
 
       console.log('✅ Položka přidána do nákupního seznamu');
@@ -544,6 +564,50 @@ class FirestoreService {
       console.error('❌ Chyba při přidávání položky:', error);
       throw new Error('Nepodařilo se přidat položku');
     }
+  }
+
+  private zmenySeznamu: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Změní (`null` = smaže) vybrané položky a na ostatní nesáhne. Dřív se zapisoval
+   * celý seznam znovu — telefon, který byl v obchodě bez signálu, tak po připojení
+   * smazal, co mezitím někdo přidal doma. Změny jdou po sobě, aby druhé rychlé
+   * ťuknutí vycházelo z výsledku prvního.
+   */
+  private async zmenPolozky(
+    ktere: (item: ShoppingItem) => boolean,
+    zmena: Partial<ShoppingItem> | null
+  ): Promise<void> {
+    const docRef = doc(db, 'allFamily', 'shoppingList');
+    const odeslano = this.zmenySeznamu.then(async () => {
+      const docSnap = await getDoc(docRef);
+      if (!docSnap.exists()) throw new Error('Nákupní seznam neexistuje');
+      const data = docSnap.data() as NakupVDatabazi;
+      const { items = [], smazane = {} } = data;
+      const menene = platnePolozky(data).filter(ktere);
+      if (menene.length === 0) return { potvrzeni: Promise.resolve() };
+
+      const ted = Date.now();
+      const idcka = new Set(menene.map((i) => i.id));
+      const davka = writeBatch(db);
+      davka.update(docRef, {
+        items: arrayRemove(...items.filter((i) => idcka.has(i.id) || i.id in smazane)),
+        updatedAt: ted,
+      });
+      if (zmena) {
+        davka.update(docRef, { items: arrayUnion(...menene.map((i) => ({ ...i, ...zmena }))) });
+      } else {
+        const stare = Object.keys(smazane).filter((id) => smazane[id] < ted - SMAZANE_PLATI_MS);
+        davka.update(docRef, {
+          ...Object.fromEntries(stare.map((id) => [`smazane.${id}`, deleteField()])),
+          ...Object.fromEntries(menene.map((i) => [`smazane.${i.id}`, ted])),
+        });
+      }
+      // V objektu, ať další změna nečeká na potvrzení ze serveru.
+      return { potvrzeni: davka.commit() };
+    });
+    this.zmenySeznamu = nejvys3s(odeslano.then(() => undefined, () => undefined));
+    await nejvys3s((await odeslano).potvrzeni);
   }
 
   /**
@@ -554,22 +618,7 @@ class FirestoreService {
     updates: Partial<ShoppingItem>
   ): Promise<void> {
     try {
-      const docRef = doc(db, 'allFamily', 'shoppingList');
-      const docSnap = await getDoc(docRef);
-
-      if (!docSnap.exists()) {
-        throw new Error('Nákupní seznam neexistuje');
-      }
-
-      const data = docSnap.data() as ShoppingList;
-      const updatedItems = data.items.map((item) =>
-        item.id === itemId ? { ...item, ...updates } : item
-      );
-
-      await updateDoc(docRef, {
-        items: updatedItems,
-        updatedAt: Date.now(),
-      });
+      await this.zmenPolozky((item) => item.id === itemId, updates);
 
       console.log('✅ Položka aktualizována');
     } catch (error) {
@@ -583,20 +632,7 @@ class FirestoreService {
    */
   async deleteShoppingItem(itemId: string): Promise<void> {
     try {
-      const docRef = doc(db, 'allFamily', 'shoppingList');
-      const docSnap = await getDoc(docRef);
-
-      if (!docSnap.exists()) {
-        throw new Error('Nákupní seznam neexistuje');
-      }
-
-      const data = docSnap.data() as ShoppingList;
-      const filteredItems = data.items.filter((item) => item.id !== itemId);
-
-      await updateDoc(docRef, {
-        items: filteredItems,
-        updatedAt: Date.now(),
-      });
+      await this.zmenPolozky((item) => item.id === itemId, null);
 
       console.log('✅ Položka smazána');
     } catch (error) {
@@ -610,18 +646,7 @@ class FirestoreService {
    */
   async clearCompletedItems(): Promise<void> {
     try {
-      const docRef = doc(db, 'allFamily', 'shoppingList');
-      const docSnap = await getDoc(docRef);
-
-      if (!docSnap.exists()) return;
-
-      const data = docSnap.data() as ShoppingList;
-      const activeItems = data.items.filter((item) => !item.completed);
-
-      await updateDoc(docRef, {
-        items: activeItems,
-        updatedAt: Date.now(),
-      });
+      await this.zmenPolozky((item) => item.completed, null);
 
       console.log('✅ Dokončené položky smazány');
     } catch (error) {
@@ -642,7 +667,8 @@ class FirestoreService {
       docRef,
       (docSnap) => {
         if (docSnap.exists()) {
-          callback({ id: docSnap.id, ...docSnap.data() } as ShoppingList);
+          const data = docSnap.data();
+          callback({ id: docSnap.id, ...data, items: platnePolozky(data) } as ShoppingList);
         } else {
           callback(null);
         }
@@ -889,7 +915,11 @@ class FirestoreService {
 
   async updateRecipe(id: string, data: Partial<RecipeFormData>): Promise<void> {
     const docRef = doc(db, 'recipes', id);
-    await updateDoc(docRef, { ...data, updatedAt: Date.now() });
+    // Vymazané pole (čas, porce) chodí jako undefined — to by Firestore odmítl
+    const zmeny = Object.fromEntries(
+      Object.entries(data).map(([k, v]) => [k, v === undefined ? deleteField() : v])
+    );
+    await updateDoc(docRef, { ...zmeny, updatedAt: Date.now() });
   }
 
   async deleteRecipe(id: string): Promise<void> {

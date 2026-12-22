@@ -1,7 +1,6 @@
 // src/components/Widgets/Recipes/RecipeMiniWidget.tsx
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { firestoreService } from '../../../services/firestoreService';
-import { seedRecipesToFirestore } from './seedRecipes';
 import type { Recipe } from '../../../types';
 import RecipeModal from './RecipeModal';
 import RecipeForm from './RecipeForm';
@@ -28,16 +27,9 @@ const RecipeMiniWidget: React.FC = () => {
   const [showImport, setShowImport]   = useState(false);
   const [showList, setShowList]       = useState(false);
   const [importPrefill, setImportPrefill] = useState<Partial<Recipe> | null>(null);
-  const seeded = useRef(false);
 
   useEffect(() => {
-    const unsub = firestoreService.subscribeToRecipes((data) => {
-      setRecipes(data);
-      if (data.length === 0 && !seeded.current) {
-        seeded.current = true;
-        seedRecipesToFirestore();
-      }
-    });
+    const unsub = firestoreService.subscribeToRecipes(setRecipes);
     return unsub;
   }, []);
 

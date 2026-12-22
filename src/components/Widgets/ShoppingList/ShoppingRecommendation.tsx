@@ -60,7 +60,8 @@ export const ShoppingRecommendation: React.FC<ShoppingRecommendationProps> = ({
       setLoading(true);
       // Mapujeme text → name pro analyzeShoppingList
       const mappedItems = items.map((item) => {
-        const letak = item.letak;
+        // Dokud platí fotka letáku, dřív vybraný obchod se nebere (jako u cenovky).
+        const letak = item.letak && !jeProslyLetak(item.letak, den) ? item.letak : null;
         return {
           name: item.text,
           completed: item.completed,
@@ -69,12 +70,10 @@ export const ShoppingRecommendation: React.FC<ShoppingRecommendationProps> = ({
              s vybraným obchodem se počítá jen v něm. */
           nabidky: async () =>
             jenKamChodime(
-              await (letak && !jeProslyLetak(letak, den)
-                ? nabidkyKLetaku(letak)
-                : findAllDeals(item.text)),
+              await (letak ? nabidkyKLetaku(letak) : findAllDeals(item.text)),
               obchody,
-              item.obchod,
-              item.obchodBezAkce
+              letak ? null : item.obchod,
+              letak ? false : item.obchodBezAkce
             ),
         };
       });

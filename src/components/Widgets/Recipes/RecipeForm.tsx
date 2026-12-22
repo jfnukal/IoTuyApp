@@ -85,9 +85,9 @@ const RecipeForm: React.FC<RecipeFormProps> = ({ recipe, prefill, onClose }) => 
       servings: servings ? parseInt(servings) : undefined,
       youtubeLinks: youtubeLinks.filter((l) => l.trim()),
       tags: tags.split(',').map((t) => t.trim()).filter(Boolean),
-      addedBy: 'user',
-      originalPhotoUrl: recipe?.originalPhotoUrl ?? '',
-      imageUrl: recipe?.imageUrl ?? '',
+      addedBy: src?.addedBy ?? 'user',
+      originalPhotoUrl: src?.originalPhotoUrl ?? '',
+      imageUrl: src?.imageUrl ?? '',
     };
 
     try {
